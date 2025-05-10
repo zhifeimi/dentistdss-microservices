@@ -1,4 +1,4 @@
-package press.mizhifei.dentist;
+package press.mizhifei.dentist.auth;
 
 
 import org.springframework.boot.SpringApplication;
