@@ -6,6 +6,7 @@ import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import press.mizhifei.dentist.auth.model.Role;
 
 /**
  * @author zhifeimi
@@ -28,4 +29,7 @@ public class SignUpRequest {
     @NotBlank(message = "Password is required")
     @Size(min = 6, message = "Password must be at least 6 characters")
     private String password;
+
+    @NotBlank(message = "Password is required")
+    private Role role;
 }
