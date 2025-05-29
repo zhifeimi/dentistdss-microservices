@@ -13,4 +13,7 @@ public interface ClinicRepository extends JpaRepository<Clinic, Long> {
 
     @NonNull
     Optional<Clinic> findById(@NonNull Long id);
+
+    @NonNull
+    Optional<Clinic> findByEmail(@NonNull String email);
 }

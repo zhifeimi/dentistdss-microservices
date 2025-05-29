@@ -14,9 +14,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.stream.Collectors;
 
-/**
- * JWT token provider for authentication and authorization
- */
 @Slf4j
 @Component
 public class JwtTokenProvider {

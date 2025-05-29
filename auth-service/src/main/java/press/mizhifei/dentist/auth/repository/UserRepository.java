@@ -1,10 +1,14 @@
 package press.mizhifei.dentist.auth.repository;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import press.mizhifei.dentist.auth.model.User;
 import press.mizhifei.dentist.auth.model.AuthProvider;
+import press.mizhifei.dentist.auth.model.Role;
 
+import java.util.List;
 import java.util.Optional;
 
 @Repository
@@ -16,4 +20,10 @@ public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findByEmailVerificationToken(String token);
 
     Optional<User> findByProviderIdAndProvider(String providerId, AuthProvider provider);
+
+    @Query("SELECT u FROM User u JOIN u.roles r WHERE r = :role")
+    List<User> findByRoles(@Param("role") Role role);
+
+    @Query("SELECT u FROM User u JOIN u.roles r WHERE u.clinicId = :clinicId AND r = :role")
+    List<User> findByClinicIdAndRoles(@Param("clinicId") Long clinicId, @Param("role") Role role);
 }

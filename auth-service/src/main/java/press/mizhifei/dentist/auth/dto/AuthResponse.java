@@ -4,9 +4,6 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import press.mizhifei.dentist.auth.model.Role;
-
-import java.util.Set;
 
 @Data
 @Builder

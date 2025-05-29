@@ -19,6 +19,9 @@ public class UserResponse {
     private String email;
     private String firstName;
     private String lastName;
+    private String phone;
+    private String address;
+    private String profilePictureUrl;
     @Builder.Default
     private Set<Role> roles = new HashSet<>();
     private Long clinicId;

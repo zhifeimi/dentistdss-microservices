@@ -6,6 +6,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Data
@@ -17,7 +18,13 @@ import java.time.LocalDateTime;
 public class Clinic {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "clinic_id_seq")
+    @SequenceGenerator(
+        name = "clinic_id_seq",
+        sequenceName = "clinic_id_seq",
+        allocationSize = 1,
+        initialValue = 100
+    )
     private Long id;
 
     @Column(unique = true)
@@ -33,12 +40,33 @@ public class Clinic {
     private User admin;
 
     private String address;
-    private String city;
+    private String city; //city or suburb
     private String state;
     private String zipCode;
     private String country;
     private String phoneNumber;
     private String email;
+    private String website;
+
+    private String taxId;
+
+    private String licenseNumber;
+
+    private LocalDate establishedDate;
+
+    private String description;
+
+    private String logoUrl;
+    
+
+    @Builder.Default
+    private Boolean enabled = false;
+    @Builder.Default
+    private Boolean approved = false;
+    // Reference to the SystemAdmin id who approved the clinic
+    private Long approvalBy;
+
+    private LocalDateTime approvalDate;
 
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();
