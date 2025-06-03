@@ -13,6 +13,6 @@ public class OAuthLoginRequest {
     private String email;
     private String firstName;
     private String lastName;
-    private String provider; // e.g., "GOOGLE", "FACEBOOK"
+    private String provider; // e.g., "GOOGLE"
     private String providerId;
 } 

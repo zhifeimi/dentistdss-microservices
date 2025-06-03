@@ -18,7 +18,6 @@ import press.mizhifei.dentist.oauth.dto.OAuthLoginRequest;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Map;
 
 @Slf4j
 @Component

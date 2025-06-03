@@ -14,7 +14,7 @@ import press.mizhifei.dentist.oauth.dto.OAuthLoginRequest;
 @FeignClient(name = "auth-service", url = "${app.auth-service.url:http://auth-service}")
 public interface AuthServiceFeignClient {
 
-    @PostMapping("/api/auth/oauth/process") // This new endpoint needs to be created in AuthService
+    @PostMapping("/auth/oauth/process") // This new endpoint needs to be created in AuthService
     ResponseEntity<ApiResponse<AuthResponse>> processOAuthLogin(@RequestBody OAuthLoginRequest oAuthLoginRequest);
 
 } 
