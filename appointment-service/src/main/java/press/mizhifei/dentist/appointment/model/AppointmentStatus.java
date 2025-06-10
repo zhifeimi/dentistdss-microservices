@@ -1,4 +1,4 @@
-package press.mizhifei.dentist.clinic.model;
+package press.mizhifei.dentist.appointment.model;
 
 public enum AppointmentStatus {
     REQUESTED,
@@ -7,4 +7,4 @@ public enum AppointmentStatus {
     COMPLETED,
     NO_SHOW,
     RESCHEDULED
-} 
+}

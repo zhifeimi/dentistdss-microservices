@@ -1,4 +1,4 @@
-package press.mizhifei.dentist.clinic.dto;
+package press.mizhifei.dentist.appointment.dto;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -20,4 +20,4 @@ public class AvailableSlotResponse {
     private String dentistName;
     private Long clinicId;
     private boolean available;
-} 
+}
