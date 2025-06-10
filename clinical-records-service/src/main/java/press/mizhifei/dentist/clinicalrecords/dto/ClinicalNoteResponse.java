@@ -1,4 +1,4 @@
-package press.mizhifei.dentist.clinic.dto;
+package press.mizhifei.dentist.clinicalrecords.dto;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -20,6 +20,7 @@ public class ClinicalNoteResponse {
     private String dentistName;
     private Long clinicId;
     private String clinicName;
+    private Long visitId;
     private String chiefComplaint;
     private String examinationFindings;
     private String diagnosis;
@@ -29,10 +30,13 @@ public class ClinicalNoteResponse {
     private String followUpInstructions;
     private String aiAssistedNotes;
     private String[] attachments;
+    private String category;
     private Boolean isDraft;
+    private Integer version;
+    private Long parentNoteId;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private LocalDateTime signedAt;
     private Long signedBy;
     private String signedByName;
-} 
+}

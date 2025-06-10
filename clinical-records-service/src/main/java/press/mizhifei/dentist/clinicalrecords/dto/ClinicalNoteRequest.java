@@ -1,4 +1,4 @@
-package press.mizhifei.dentist.clinic.dto;
+package press.mizhifei.dentist.clinicalrecords.dto;
 
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -24,6 +24,8 @@ public class ClinicalNoteRequest {
     @NotNull(message = "Clinic ID is required")
     private Long clinicId;
     
+    private Long visitId;
+    
     @Size(max = 1000, message = "Chief complaint must not exceed 1000 characters")
     private String chiefComplaint;
     
@@ -43,6 +45,10 @@ public class ClinicalNoteRequest {
     
     private String[] attachments;
     
+    private String category; // ROUTINE, EMERGENCY, CONSULTATION, FOLLOW_UP
+    
     @Builder.Default
-    private Boolean isDraft = true;
-} 
+    private Boolean isDraft = false;
+    
+    private Long parentNoteId; // For creating note revisions
+}
