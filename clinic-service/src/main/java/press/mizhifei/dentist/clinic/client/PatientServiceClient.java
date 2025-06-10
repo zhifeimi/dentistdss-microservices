@@ -8,9 +8,9 @@ import press.mizhifei.dentist.clinic.dto.PatientResponse;
 import java.util.List;
 
 /**
- * Feign client for patient-service
+ * Feign client for user-profile-service (patient endpoints)
  */
-@FeignClient(name = "patient-service", path = "/patient")
+@FeignClient(name = "user-profile-service", path = "/patient")
 public interface PatientServiceClient {
     
     @GetMapping("/list/all")
