@@ -1,4 +1,4 @@
-package press.mizhifei.dentist.oauth.dto;
+package press.mizhifei.dentist.auth.dto;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -9,4 +9,4 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 public class IdTokenRequest {
     private String idToken;
-} 
+}
