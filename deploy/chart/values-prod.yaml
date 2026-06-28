@@ -1,0 +1,9 @@
+global:
+  imageTag: bootstrap
+
+gateway:
+  loadBalancerIP: REDACTED_PROD_GATEWAY_IP
+  addressPool: REDACTED_PROD_POOL
+
+externalSecrets:
+  runtimePath: apps/dentistdss/prod/runtime
