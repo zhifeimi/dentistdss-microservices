@@ -6,4 +6,5 @@ gateway:
   addressPool: REDACTED_PROD_POOL
 
 externalSecrets:
+  vaultServer: https://REDACTED_VAULT_HOST:8200
   runtimePath: apps/dentistdss/prod/runtime
