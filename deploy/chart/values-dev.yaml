@@ -6,6 +6,7 @@ gateway:
   addressPool: REDACTED_DEV_POOL
 
 externalSecrets:
+  vaultServer: https://REDACTED_VAULT_HOST:8200
   runtimePath: apps/dentistdss/dev/runtime
 
 commonEnv:
