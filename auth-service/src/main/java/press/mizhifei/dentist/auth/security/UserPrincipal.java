@@ -15,6 +15,8 @@ import java.util.stream.Collectors;
 @AllArgsConstructor
 @Builder
 public class UserPrincipal implements UserDetails {
+    private static final long serialVersionUID = 1L;
+
     private Long id;
     private String email;
     private String password;
@@ -22,6 +24,8 @@ public class UserPrincipal implements UserDetails {
     private String lastName;
     private Collection<? extends GrantedAuthority> authorities;
     private Long clinicId;
+    private long securityVersion;
+    private String sessionFamilyId;
     private boolean enabled;
     private boolean accountNonExpired;
     private boolean credentialsNonExpired;
@@ -40,6 +44,7 @@ public class UserPrincipal implements UserDetails {
                 .lastName(user.getLastName())
                 .authorities(authorities)
                 .clinicId(user.getClinicId())
+                .securityVersion(user.getSecurityVersion())
                 .enabled(user.isEnabled())
                 .accountNonExpired(user.isAccountNonExpired())
                 .credentialsNonExpired(user.isCredentialsNonExpired())

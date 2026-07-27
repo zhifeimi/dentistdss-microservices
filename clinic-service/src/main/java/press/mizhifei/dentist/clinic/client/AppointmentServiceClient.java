@@ -11,7 +11,10 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 
-@FeignClient(name = "appointment-service", path = "/appointment")
+@FeignClient(
+        name = "appointment-service",
+        path = "/appointment",
+        configuration = AppointmentServiceFeignConfiguration.class)
 public interface AppointmentServiceClient {
     
     @GetMapping("/patient/{patientId}/clinic/{clinicId}/last-completed")

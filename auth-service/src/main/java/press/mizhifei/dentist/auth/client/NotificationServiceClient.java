@@ -10,7 +10,8 @@ import press.mizhifei.dentist.auth.dto.ProcessingReminderEmailRequest;
 import press.mizhifei.dentist.auth.dto.SystemAdminApprovalEmailRequest;
 import press.mizhifei.dentist.auth.dto.VerificationEmailRequest;
 
-@FeignClient(name = "notification-service", path = "/notification/email")
+@FeignClient(name = "notification-service", path = "/notification/email",
+        configuration = NotificationEmailFeignConfiguration.class)
 public interface NotificationServiceClient {
 
     @PostMapping("/send")

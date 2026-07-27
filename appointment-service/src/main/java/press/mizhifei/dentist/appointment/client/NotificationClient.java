@@ -7,7 +7,18 @@ import press.mizhifei.dentist.appointment.dto.ApiResponse;
 
 import java.util.Map;
 
-@FeignClient(name = "notification-service", path = "/notification")
+/**
+ * Sends appointment notifications through notification-service. Each call is
+ * authenticated with an audience-scoped service credential attached by
+ * {@link NotificationSendFeignConfiguration}; the payload must satisfy
+ * notification-service's {@code NotificationRequest} contract (a
+ * {@code @NotNull} numeric {@code userId}, a {@code @NotNull} {@code type}
+ * from EMAIL/SMS/PUSH/IN_APP, and a {@code @NotBlank} {@code body}).
+ */
+@FeignClient(
+        name = "notification-service",
+        path = "/notification",
+        configuration = NotificationSendFeignConfiguration.class)
 public interface NotificationClient {
     
     @PostMapping("/send")
