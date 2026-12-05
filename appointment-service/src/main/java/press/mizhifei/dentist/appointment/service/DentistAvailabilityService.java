@@ -47,8 +47,7 @@ public class DentistAvailabilityService {
     private static final List<AppointmentStatus> NON_BLOCKING_STATUSES_FOR_DELETE = List.of(
             AppointmentStatus.CANCELLED,
             AppointmentStatus.COMPLETED,
-            AppointmentStatus.NO_SHOW,
-            AppointmentStatus.RESCHEDULED);
+            AppointmentStatus.NO_SHOW);
 
     private final DentistAvailabilityRepository availabilityRepository;
     private final AppointmentRepository appointmentRepository;

@@ -40,6 +40,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -536,9 +538,31 @@ class DentistAvailabilityServiceTest {
                 List.of(
                         AppointmentStatus.CANCELLED,
                         AppointmentStatus.COMPLETED,
-                        AppointmentStatus.NO_SHOW,
-                        AppointmentStatus.RESCHEDULED)))
+                        AppointmentStatus.NO_SHOW)))
                 .thenReturn(List.of(Appointment.builder().id(55L).build()));
+
+        assertThrows(
+                AppointmentConflictException.class,
+                () -> service.delete(10, dentistActor(7L, 3L)));
+
+        verify(availabilityRepository, never()).delete(any());
+    }
+
+    @Test
+    void deleteRejectedWhenRescheduledAppointmentInside() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        DentistAvailability slot = slotEntity(10, 7L, 3L, date);
+        when(availabilityRepository.findById(10)).thenReturn(Optional.of(slot));
+        when(appointmentRepository.findConflictingAppointments(
+                eq(7L),
+                eq(date),
+                eq(LocalTime.of(9, 0)),
+                eq(LocalTime.of(12, 0)),
+                argThat(statuses -> !statuses.contains(AppointmentStatus.RESCHEDULED))))
+                .thenReturn(List.of(Appointment.builder()
+                        .id(56L)
+                        .status(AppointmentStatus.RESCHEDULED)
+                        .build()));
 
         assertThrows(
                 AppointmentConflictException.class,
@@ -560,12 +584,20 @@ class DentistAvailabilityServiceTest {
                 List.of(
                         AppointmentStatus.CANCELLED,
                         AppointmentStatus.COMPLETED,
-                        AppointmentStatus.NO_SHOW,
-                        AppointmentStatus.RESCHEDULED)))
+                        AppointmentStatus.NO_SHOW)))
                 .thenReturn(List.of());
 
         service.delete(10, dentistActor(7L, 3L));
 
+        verify(appointmentRepository).findConflictingAppointments(
+                7L,
+                date,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                List.of(
+                        AppointmentStatus.CANCELLED,
+                        AppointmentStatus.COMPLETED,
+                        AppointmentStatus.NO_SHOW));
         verify(availabilityRepository).delete(slot);
     }
 
