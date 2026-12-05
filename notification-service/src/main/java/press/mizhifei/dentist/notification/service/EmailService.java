@@ -33,16 +33,18 @@ public class EmailService {
     private String fromEmail;
 
     public void sendEmail(Long userId, String subject, String body) {
+        String userEmail;
         try {
-            String userEmail = userProfileContactClient.getUserEmail(userId);
-            sendEmail(userEmail, subject, body, false);
+            userEmail = userProfileContactClient.getUserEmail(userId);
         } catch (Exception e) {
             log.error("Failed to fetch email for user {}: {}", userId, e.getMessage());
-            // Fallback for development/testing
-            String fallbackEmail = "user" + userId + "@example.com";
-            log.warn("Using fallback email {} for user {}", fallbackEmail, userId);
-            sendEmail(fallbackEmail, subject, body, false);
+            throw new EmailSendException("Could not look up email address for user " + userId, e);
         }
+        if (userEmail == null || userEmail.isBlank()) {
+            log.warn("No email address available for user {}", userId);
+            throw new EmailSendException("No email address for user " + userId);
+        }
+        sendEmail(userEmail, subject, body, false);
     }
     
     public void sendEmail(String to, String subject, String body, boolean isHtml) {
@@ -64,7 +66,7 @@ public class EmailService {
         message.setTo(to);
         message.setSubject(subject);
         message.setText(body);
-        message.setFrom("noreply@dentistdss.com");
+        message.setFrom(resolveFromEmail());
         
         mailSender.send(message);
     }
@@ -76,9 +78,15 @@ public class EmailService {
         helper.setTo(to);
         helper.setSubject(subject);
         helper.setText(body, true);
-        helper.setFrom(fromEmail != null ? fromEmail : "noreply@dentistdss.com");
+        helper.setFrom(resolveFromEmail());
 
         mailSender.send(message);
+    }
+
+    private String resolveFromEmail() {
+        return fromEmail != null && !fromEmail.isBlank()
+                ? fromEmail
+                : "noreply@dentistdss.com";
     }
 
     // ===== Auth Service Email Methods =====

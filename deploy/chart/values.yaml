@@ -185,6 +185,7 @@ services:
       - dentistdss-genai
     env:
       OPENAI_ENABLED: "true"
+      OPENAI_REASONING_EFFORT: max
       REDIS_HOST: redis
       REDIS_PORT: "6379"
   user-profile-service:
