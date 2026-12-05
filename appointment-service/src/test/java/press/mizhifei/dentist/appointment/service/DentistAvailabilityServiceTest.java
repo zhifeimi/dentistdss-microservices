@@ -1,0 +1,731 @@
+package press.mizhifei.dentist.appointment.service;
+
+import feign.FeignException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.security.access.AccessDeniedException;
+import tools.jackson.databind.json.JsonMapper;
+import press.mizhifei.dentist.appointment.client.ClinicClosureResponse;
+import press.mizhifei.dentist.appointment.client.ClinicDentistResponse;
+import press.mizhifei.dentist.appointment.client.ClinicServiceClient;
+import press.mizhifei.dentist.appointment.dto.ApiResponse;
+import press.mizhifei.dentist.appointment.dto.DentistAvailabilityRequest;
+import press.mizhifei.dentist.appointment.dto.DentistAvailabilityResponse;
+import press.mizhifei.dentist.appointment.exception.AppointmentConflictException;
+import press.mizhifei.dentist.appointment.exception.AppointmentDependencyUnavailableException;
+import press.mizhifei.dentist.appointment.exception.AppointmentNotFoundException;
+import press.mizhifei.dentist.appointment.exception.InvalidAppointmentRequestException;
+import press.mizhifei.dentist.appointment.model.Appointment;
+import press.mizhifei.dentist.appointment.model.AppointmentStatus;
+import press.mizhifei.dentist.appointment.model.DentistAvailability;
+import press.mizhifei.dentist.appointment.repository.AppointmentRepository;
+import press.mizhifei.dentist.appointment.repository.DentistAvailabilityRepository;
+import press.mizhifei.dentist.appointment.security.AppointmentActor;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+class DentistAvailabilityServiceTest {
+
+    private static final ZoneId ZONE = ZoneId.systemDefault();
+    private static final Clock FIXED_CLOCK = Clock.fixed(
+            LocalDateTime.of(2026, 12, 7, 9, 0).atZone(ZONE).toInstant(),
+            ZONE);
+
+    private DentistAvailabilityRepository availabilityRepository;
+    private AppointmentRepository appointmentRepository;
+    private ClinicServiceClient clinicServiceClient;
+    private DentistAvailabilityService service;
+
+    @BeforeEach
+    void setUp() {
+        availabilityRepository = mock(DentistAvailabilityRepository.class);
+        appointmentRepository = mock(AppointmentRepository.class);
+        clinicServiceClient = mock(ClinicServiceClient.class);
+        service = new DentistAvailabilityService(
+                availabilityRepository,
+                appointmentRepository,
+                clinicServiceClient,
+                FIXED_CLOCK);
+
+        when(clinicServiceClient.getClosure(any(), any()))
+                .thenAnswer(call -> ApiResponse.success(new ClinicClosureResponse(
+                        LocalDate.parse(call.getArgument(1)), false, null, null, null)));
+        when(availabilityRepository.findByDentistIdAndAvailableDate(any(), any()))
+                .thenReturn(List.of());
+        when(availabilityRepository.saveAll(anyList()))
+                .thenAnswer(call -> {
+                    @SuppressWarnings("unchecked")
+                    List<DentistAvailability> entities = call.getArgument(0);
+                    AtomicInteger nextId = new AtomicInteger(1);
+                    for (DentistAvailability entity : entities) {
+                        if (entity.getId() == null) {
+                            entity.setId(nextId.getAndIncrement());
+                        }
+                    }
+                    return entities;
+                });
+        when(availabilityRepository.save(any(DentistAvailability.class)))
+                .thenAnswer(call -> call.getArgument(0));
+    }
+
+    @Test
+    void dentistCreatesSingleSlotForSelf() {
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                LocalDate.of(2026, 12, 8),
+                null);
+
+        List<DentistAvailabilityResponse> created = service.create(request, dentistActor(7L, 3L));
+
+        assertEquals(1, created.size());
+        DentistAvailabilityResponse slot = created.getFirst();
+        assertEquals(7L, slot.dentistId());
+        assertEquals(3L, slot.clinicId());
+        assertEquals(LocalDate.of(2026, 12, 8), slot.date());
+        assertEquals(2, slot.dayOfWeek());
+        assertEquals(LocalTime.of(9, 0), slot.startTime());
+        assertEquals(LocalTime.of(12, 0), slot.endTime());
+        assertFalse(slot.isBlocked());
+        assertNull(slot.blockReason());
+        assertTrue(slot.isActive());
+        assertFalse(slot.isRecurring());
+        assertEquals(LocalDate.of(2026, 12, 8), slot.effectiveFrom());
+        assertEquals(LocalDate.of(2026, 12, 8), slot.effectiveUntil());
+
+        InOrder order = inOrder(appointmentRepository, clinicServiceClient, availabilityRepository);
+        order.verify(appointmentRepository).acquireDentistScheduleLock(7L);
+        order.verify(clinicServiceClient).getClosure(3L, "2026-12-08");
+        order.verify(availabilityRepository).findByDentistIdAndAvailableDate(7L, LocalDate.of(2026, 12, 8));
+        order.verify(availabilityRepository).saveAll(anyList());
+    }
+
+    @Test
+    void recurringCreateSkipsClosedDates() {
+        LocalDate closedDate = LocalDate.of(2026, 12, 21);
+        when(clinicServiceClient.getClosure(3L, closedDate.toString()))
+                .thenReturn(ApiResponse.success(new ClinicClosureResponse(
+                        closedDate, true, null, null, "Holiday")));
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                1,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                true,
+                LocalDate.of(2026, 12, 7),
+                LocalDate.of(2026, 12, 28));
+
+        List<DentistAvailabilityResponse> created = service.create(request, dentistActor(7L, 3L));
+
+        assertEquals(3, created.size());
+        assertEquals(
+                List.of(
+                        LocalDate.of(2026, 12, 7),
+                        LocalDate.of(2026, 12, 14),
+                        LocalDate.of(2026, 12, 28)),
+                created.stream().map(DentistAvailabilityResponse::date).toList());
+        assertTrue(created.stream().noneMatch(slot -> slot.date().equals(closedDate)));
+    }
+
+    @Test
+    void rejectsOverlapWithExistingSlot() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        DentistAvailability existing = DentistAvailability.builder()
+                .id(1)
+                .dentistId(7L)
+                .clinicId(3L)
+                .availableDate(date)
+                .startTime(LocalTime.of(10, 0))
+                .endTime(LocalTime.of(11, 0))
+                .isBlocked(false)
+                .build();
+        when(availabilityRepository.findByDentistIdAndAvailableDate(7L, date))
+                .thenReturn(List.of(existing));
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                date,
+                null);
+
+        assertThrows(
+                AppointmentConflictException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void adjacentSlotsDoNotConflict() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        DentistAvailability existing = DentistAvailability.builder()
+                .id(1)
+                .dentistId(7L)
+                .clinicId(3L)
+                .availableDate(date)
+                .startTime(LocalTime.of(9, 0))
+                .endTime(LocalTime.of(10, 0))
+                .isBlocked(false)
+                .build();
+        when(availabilityRepository.findByDentistIdAndAvailableDate(7L, date))
+                .thenReturn(List.of(existing));
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(10, 0),
+                LocalTime.of(12, 0),
+                false,
+                date,
+                null);
+
+        List<DentistAvailabilityResponse> created = service.create(request, dentistActor(7L, 3L));
+
+        assertEquals(1, created.size());
+        verify(availabilityRepository).saveAll(anyList());
+    }
+
+    @Test
+    void rejectsEndBeforeStart() {
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(12, 0),
+                LocalTime.of(9, 0),
+                false,
+                LocalDate.of(2026, 12, 8),
+                null);
+
+        assertThrows(
+                InvalidAppointmentRequestException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void rejectsPastEffectiveFrom() {
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                LocalDate.of(2026, 12, 6),
+                null);
+
+        assertThrows(
+                InvalidAppointmentRequestException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void rejectsRecurringRangeOverOneYear() {
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                1,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                true,
+                LocalDate.of(2026, 12, 7),
+                LocalDate.of(2027, 12, 8));
+
+        assertThrows(
+                InvalidAppointmentRequestException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void recurringDefaultsEffectiveFromToTodayAndEffectiveUntilToThreeMonths() {
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                1,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                true,
+                null,
+                null);
+
+        List<DentistAvailabilityResponse> created = service.create(request, dentistActor(7L, 3L));
+
+        assertFalse(created.isEmpty());
+        assertEquals(LocalDate.of(2026, 12, 7), created.getFirst().date());
+        assertEquals(LocalDate.of(2027, 3, 1), created.getLast().date());
+        assertEquals(13, created.size());
+    }
+
+    @Test
+    void singleSlotOnClosedDateIsRejected() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        when(clinicServiceClient.getClosure(3L, date.toString()))
+                .thenReturn(ApiResponse.success(new ClinicClosureResponse(
+                        date, true, null, null, "Maintenance")));
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                date,
+                null);
+
+        assertThrows(
+                InvalidAppointmentRequestException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void recurringCreateWhenAllDatesClosedThrowsInvalidRequest() {
+        LocalDate date = LocalDate.of(2026, 12, 7);
+        when(clinicServiceClient.getClosure(3L, date.toString()))
+                .thenReturn(ApiResponse.success(new ClinicClosureResponse(
+                        date, true, null, null, "Holiday")));
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                1,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                true,
+                date,
+                date);
+
+        InvalidAppointmentRequestException ex = assertThrows(
+                InvalidAppointmentRequestException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+
+        assertEquals("No bookable dates in range", ex.getMessage());
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void dentistCannotCreateForAnotherDentist() {
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                8L,
+                3L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                LocalDate.of(2026, 12, 8),
+                null);
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+
+        verifyNoInteractions(availabilityRepository, appointmentRepository, clinicServiceClient);
+    }
+
+    @Test
+    void clinicAdminCannotScheduleDentistOutsideClinic() {
+        when(clinicServiceClient.getClinicDentists(3L))
+                .thenReturn(ApiResponse.success(List.of(new ClinicDentistResponse(8L))));
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                LocalDate.of(2026, 12, 8),
+                null);
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> service.create(request, clinicAdminActor(99L, 3L)));
+
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void clinicAdminSchedulesOwnClinicDentist() {
+        when(clinicServiceClient.getClinicDentists(3L))
+                .thenReturn(ApiResponse.success(List.of(new ClinicDentistResponse(7L))));
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                LocalDate.of(2026, 12, 8),
+                null);
+
+        List<DentistAvailabilityResponse> created = service.create(request, clinicAdminActor(99L, 3L));
+
+        assertEquals(1, created.size());
+        verify(availabilityRepository).saveAll(anyList());
+    }
+
+    @Test
+    void receptionistCanListButNotCreate() {
+        AppointmentActor receptionist = new AppointmentActor(90L, Set.of("RECEPTIONIST"), 3L);
+        LocalDate start = LocalDate.of(2026, 12, 7);
+        LocalDate end = LocalDate.of(2026, 12, 14);
+        DentistAvailability slot = slotEntity(10, 7L, 3L, LocalDate.of(2026, 12, 8));
+        when(availabilityRepository.findByDentistIdAndClinicIdAndAvailableDateBetween(7L, 3L, start, end))
+                .thenReturn(List.of(slot));
+
+        List<DentistAvailabilityResponse> listed = service.list(7L, start, end, receptionist);
+
+        assertEquals(1, listed.size());
+        assertEquals(10, listed.getFirst().id());
+        verify(availabilityRepository).findByDentistIdAndClinicIdAndAvailableDateBetween(7L, 3L, start, end);
+        verifyNoInteractions(clinicServiceClient);
+
+        DentistAvailabilityRequest createRequest = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                LocalDate.of(2026, 12, 8),
+                null);
+        assertThrows(
+                AccessDeniedException.class,
+                () -> service.create(createRequest, receptionist));
+
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void patientCannotList() {
+        AppointmentActor patient = new AppointmentActor(42L, Set.of("PATIENT"), null);
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> service.list(7L, LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 14), patient));
+
+        verifyNoInteractions(availabilityRepository, appointmentRepository, clinicServiceClient);
+    }
+
+    @Test
+    void listRejectsInvalidDateSpanAndUnauthorizedDentist() {
+        assertThrows(
+                InvalidAppointmentRequestException.class,
+                () -> service.list(7L, LocalDate.of(2026, 12, 14), LocalDate.of(2026, 12, 7), dentistActor(7L, 3L)));
+        assertThrows(
+                InvalidAppointmentRequestException.class,
+                () -> service.list(7L, LocalDate.of(2026, 1, 1), LocalDate.of(2027, 1, 3), dentistActor(7L, 3L)));
+        assertThrows(
+                AccessDeniedException.class,
+                () -> service.list(8L, LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 14), dentistActor(7L, 3L)));
+    }
+
+    @Test
+    void systemAdminCanListUnfilteredByClinic() {
+        AppointmentActor admin = new AppointmentActor(1L, Set.of("SYSTEM_ADMIN"), null);
+        LocalDate start = LocalDate.of(2026, 12, 7);
+        LocalDate end = LocalDate.of(2026, 12, 14);
+        when(availabilityRepository.findByDentistIdAndAvailableDateBetween(7L, start, end))
+                .thenReturn(List.of(slotEntity(10, 7L, 9L, LocalDate.of(2026, 12, 8))));
+
+        List<DentistAvailabilityResponse> listed = service.list(7L, start, end, admin);
+
+        assertEquals(1, listed.size());
+        verify(availabilityRepository).findByDentistIdAndAvailableDateBetween(7L, start, end);
+    }
+
+    @Test
+    void blockSlotOfOtherClinicIsDenied() {
+        DentistAvailability otherClinicSlot = slotEntity(10, 7L, 9L, LocalDate.of(2026, 12, 8));
+        when(availabilityRepository.findById(10)).thenReturn(Optional.of(otherClinicSlot));
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> service.block(10, "Leave", clinicAdminActor(99L, 3L)));
+
+        verify(availabilityRepository, never()).save(any());
+    }
+
+    @Test
+    void blockAndUnblockToggleFields() {
+        DentistAvailability slot = slotEntity(10, 7L, 3L, LocalDate.of(2026, 12, 8));
+        when(availabilityRepository.findById(10)).thenReturn(Optional.of(slot));
+
+        DentistAvailabilityResponse blocked = service.block(10, "Conference", dentistActor(7L, 3L));
+
+        assertTrue(blocked.isBlocked());
+        assertFalse(blocked.isActive());
+        assertEquals("Conference", blocked.blockReason());
+
+        DentistAvailabilityResponse unblocked = service.unblock(10, dentistActor(7L, 3L));
+
+        assertFalse(unblocked.isBlocked());
+        assertTrue(unblocked.isActive());
+        assertNull(unblocked.blockReason());
+    }
+
+    @Test
+    void missingSlotIdThrowsNotFound() {
+        when(availabilityRepository.findById(404)).thenReturn(Optional.empty());
+
+        assertThrows(
+                AppointmentNotFoundException.class,
+                () -> service.block(404, "Leave", dentistActor(7L, 3L)));
+        assertThrows(
+                AppointmentNotFoundException.class,
+                () -> service.unblock(404, dentistActor(7L, 3L)));
+        assertThrows(
+                AppointmentNotFoundException.class,
+                () -> service.delete(404, dentistActor(7L, 3L)));
+    }
+
+    @Test
+    void deleteRejectedWhenActiveAppointmentInside() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        DentistAvailability slot = slotEntity(10, 7L, 3L, date);
+        when(availabilityRepository.findById(10)).thenReturn(Optional.of(slot));
+        when(appointmentRepository.findConflictingAppointments(
+                7L,
+                date,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                List.of(
+                        AppointmentStatus.CANCELLED,
+                        AppointmentStatus.COMPLETED,
+                        AppointmentStatus.NO_SHOW,
+                        AppointmentStatus.RESCHEDULED)))
+                .thenReturn(List.of(Appointment.builder().id(55L).build()));
+
+        assertThrows(
+                AppointmentConflictException.class,
+                () -> service.delete(10, dentistActor(7L, 3L)));
+
+        verify(availabilityRepository, never()).delete(any());
+    }
+
+    @Test
+    void deleteRemovesFreeSlot() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        DentistAvailability slot = slotEntity(10, 7L, 3L, date);
+        when(availabilityRepository.findById(10)).thenReturn(Optional.of(slot));
+        when(appointmentRepository.findConflictingAppointments(
+                7L,
+                date,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                List.of(
+                        AppointmentStatus.CANCELLED,
+                        AppointmentStatus.COMPLETED,
+                        AppointmentStatus.NO_SHOW,
+                        AppointmentStatus.RESCHEDULED)))
+                .thenReturn(List.of());
+
+        service.delete(10, dentistActor(7L, 3L));
+
+        verify(availabilityRepository).delete(slot);
+    }
+
+    @Test
+    void clinicServiceOutageSurfacesAsDependencyUnavailable() {
+        doThrow(mock(FeignException.class))
+                .when(clinicServiceClient).getClosure(any(), any());
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                LocalDate.of(2026, 12, 8),
+                null);
+
+        assertThrows(
+                AppointmentDependencyUnavailableException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void clinicDentistLookupOutageSurfacesAsDependencyUnavailable() {
+        doThrow(mock(FeignException.class))
+                .when(clinicServiceClient).getClinicDentists(3L);
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                LocalDate.of(2026, 12, 8),
+                null);
+
+        assertThrows(
+                AppointmentDependencyUnavailableException.class,
+                () -> service.create(request, clinicAdminActor(99L, 3L)));
+
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void clinicAdminCannotBlockDentistOutsideClinicEvenIfSlotMatchesClinicId() {
+        DentistAvailability slot = slotEntity(10, 7L, 3L, LocalDate.of(2026, 12, 8));
+        when(availabilityRepository.findById(10)).thenReturn(Optional.of(slot));
+        when(clinicServiceClient.getClinicDentists(3L))
+                .thenReturn(ApiResponse.success(List.of(new ClinicDentistResponse(8L))));
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> service.block(10, "Leave", clinicAdminActor(99L, 3L)));
+
+        verify(availabilityRepository, never()).save(any());
+    }
+
+    @Test
+    void recurringOverlapOnLaterDateSavesNothing() {
+        LocalDate firstMonday = LocalDate.of(2026, 12, 7);
+        LocalDate secondMonday = LocalDate.of(2026, 12, 14);
+        when(availabilityRepository.findByDentistIdAndAvailableDate(7L, secondMonday))
+                .thenReturn(List.of(slotEntity(1, 7L, 3L, secondMonday)));
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                1,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                true,
+                firstMonday,
+                secondMonday);
+
+        assertThrows(
+                AppointmentConflictException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void singleSlotOutsideSpecialHoursIsRejectedAndRecurringSkipsIt() {
+        LocalDate specialDate = LocalDate.of(2026, 12, 14);
+        when(clinicServiceClient.getClosure(3L, specialDate.toString()))
+                .thenReturn(ApiResponse.success(new ClinicClosureResponse(
+                        specialDate, false, LocalTime.of(10, 0), LocalTime.of(12, 0), "Short day")));
+
+        DentistAvailabilityRequest single = new DentistAvailabilityRequest(
+                7L, 3L, null, LocalTime.of(9, 0), LocalTime.of(12, 0), false, specialDate, null);
+        assertThrows(
+                InvalidAppointmentRequestException.class,
+                () -> service.create(single, dentistActor(7L, 3L)));
+
+        DentistAvailabilityRequest recurring = new DentistAvailabilityRequest(
+                7L, 3L, 1, LocalTime.of(9, 0), LocalTime.of(12, 0), true,
+                LocalDate.of(2026, 12, 7), specialDate);
+        List<DentistAvailabilityResponse> created = service.create(recurring, dentistActor(7L, 3L));
+
+        assertEquals(1, created.size());
+        assertEquals(LocalDate.of(2026, 12, 7), created.getFirst().date());
+    }
+
+    @Test
+    void recurringRejectsInvalidDayOfWeek() {
+        for (Integer badDay : new Integer[]{null, -1, 7}) {
+            DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                    7L, 3L, badDay, LocalTime.of(9, 0), LocalTime.of(12, 0),
+                    true, LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 28));
+            assertThrows(
+                    InvalidAppointmentRequestException.class,
+                    () -> service.create(request, dentistActor(7L, 3L)));
+        }
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void listAllows366DaySpan() {
+        LocalDate start = LocalDate.of(2026, 1, 1);
+        LocalDate end = LocalDate.of(2027, 1, 2);
+        when(availabilityRepository.findByDentistIdAndClinicIdAndAvailableDateBetween(7L, 3L, start, end))
+                .thenReturn(List.of());
+
+        List<DentistAvailabilityResponse> result = service.list(7L, start, end, dentistActor(7L, 3L));
+
+        assertTrue(result.isEmpty());
+        verify(availabilityRepository).findByDentistIdAndClinicIdAndAvailableDateBetween(7L, 3L, start, end);
+    }
+
+    @Test
+    void clinicDentistResponseDeserializesStringIdAndIgnoresUnknownUserFields() {
+        JsonMapper mapper = JsonMapper.builder().build();
+        ClinicDentistResponse parsed = mapper.readValue(
+                "{\"id\":\"7\",\"email\":\"doc@clinic.com\",\"firstName\":\"Ann\"}",
+                ClinicDentistResponse.class);
+
+        assertEquals(7L, parsed.id());
+    }
+
+    private AppointmentActor dentistActor(long userId, long clinicId) {
+        return new AppointmentActor(userId, Set.of("DENTIST"), clinicId);
+    }
+
+    private AppointmentActor clinicAdminActor(long userId, long clinicId) {
+        return new AppointmentActor(userId, Set.of("CLINIC_ADMIN"), clinicId);
+    }
+
+    private DentistAvailability slotEntity(int id, long dentistId, long clinicId, LocalDate date) {
+        return DentistAvailability.builder()
+                .id(id)
+                .dentistId(dentistId)
+                .clinicId(clinicId)
+                .availableDate(date)
+                .startTime(LocalTime.of(9, 0))
+                .endTime(LocalTime.of(12, 0))
+                .isBlocked(false)
+                .build();
+    }
+}
