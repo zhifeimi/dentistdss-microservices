@@ -83,6 +83,12 @@ public class AppointmentService {
                 request.getStartTime(),
                 request.getEndTime());
         appointmentRepository.acquireDentistScheduleLock(request.getDentistId());
+        requireSlotCoverage(
+                request.getDentistId(),
+                request.getClinicId(),
+                request.getAppointmentDate(),
+                request.getStartTime(),
+                request.getEndTime());
 
         if (!appointmentRepository.findConflictingAppointments(
                         request.getDentistId(),
@@ -195,6 +201,12 @@ public class AppointmentService {
                 authorized.getClinicId());
         requireServiceDuration(service, newStartTime, newEndTime);
         appointmentRepository.acquireDentistScheduleLock(authorized.getDentistId());
+        requireSlotCoverage(
+                authorized.getDentistId(),
+                authorized.getClinicId(),
+                newDate,
+                newStartTime,
+                newEndTime);
 
         boolean hasConflict = appointmentRepository.findConflictingAppointments(
                         authorized.getDentistId(),
@@ -594,15 +606,22 @@ public class AppointmentService {
             LocalTime startTime,
             LocalTime endTime) {
         ClinicClosureResponse closure = clinicClosure(clinicId, date);
-        if (closure.closed()) {
-            throw new InvalidAppointmentRequestException(
-                    "The clinic is closed on " + date + closureReason(closure));
-        }
         if (!closure.allows(startTime, endTime)) {
-            throw new InvalidAppointmentRequestException(
-                    "On " + date + " the clinic is only open " + closure.openTime()
-                            + "–" + closure.closeTime() + closureReason(closure));
+            throw new InvalidAppointmentRequestException(closure.violationMessage(date));
         }
+        requireSlotCoverage(dentistId, clinicId, date, startTime, endTime);
+    }
+
+    /**
+     * Callers repeat this after taking the dentist schedule lock: a slot deleted or
+     * blocked after the first check must not take the booking.
+     */
+    private void requireSlotCoverage(
+            Long dentistId,
+            Long clinicId,
+            LocalDate date,
+            LocalTime startTime,
+            LocalTime endTime) {
         boolean covered = availabilityRepository.findAvailableSlots(
                         dentistId,
                         clinicId,
@@ -622,20 +641,8 @@ public class AppointmentService {
      * day the clinic may be shut.
      */
     private ClinicClosureResponse clinicClosure(Long clinicId, LocalDate date) {
-        ApiResponse<ClinicClosureResponse> response;
-        try {
-            response = clinicServiceClient.getClosure(clinicId, date.toString());
-        } catch (Exception exception) {
-            throw new AppointmentDependencyUnavailableException(exception);
-        }
-        if (response == null || !response.isSuccess() || response.getDataObject() == null) {
-            throw new AppointmentDependencyUnavailableException();
-        }
-        return response.getDataObject();
-    }
-
-    private static String closureReason(ClinicClosureResponse closure) {
-        return closure.reason() == null ? "" : " (" + closure.reason() + ")";
+        return ClinicServiceCalls.require(
+                () -> clinicServiceClient.getClosure(clinicId, date.toString()));
     }
 
     private ServiceResponse validateService(Integer serviceId, Long clinicId) {
