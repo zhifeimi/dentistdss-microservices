@@ -24,6 +24,8 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import press.mizhifei.dentist.appointment.config.AppointmentSecurityConfig;
 import press.mizhifei.dentist.appointment.dto.DentistAvailabilityRequest;
 import press.mizhifei.dentist.appointment.dto.DentistAvailabilityResponse;
+import press.mizhifei.dentist.appointment.exception.AppointmentNotFoundException;
+import press.mizhifei.dentist.appointment.exception.GlobalExceptionHandler;
 import press.mizhifei.dentist.appointment.security.AppointmentActor;
 import press.mizhifei.dentist.appointment.service.DentistAvailabilityService;
 import press.mizhifei.dentist.security.RedisAccessTokenJwtDecoder;
@@ -242,6 +244,58 @@ class DentistAvailabilityControllerSecurityTest {
         verifyNoInteractions(availabilityService);
     }
 
+    @Test
+    void missingQueryParamReturnsBadRequestEnvelope() throws Exception {
+        mockMvc.perform(get("/appointment/availability/dentist/{dentistId}", 15L)
+                        .param("endDate", "2026-12-14")
+                        .with(dentistJwt()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Invalid request"));
+
+        verifyNoInteractions(availabilityService);
+    }
+
+    @Test
+    void typeMismatchQueryParamReturnsBadRequestEnvelope() throws Exception {
+        mockMvc.perform(get("/appointment/availability/dentist/{dentistId}", 15L)
+                        .param("startDate", "not-a-date")
+                        .param("endDate", "2026-12-14")
+                        .with(dentistJwt()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Invalid request"));
+
+        verifyNoInteractions(availabilityService);
+    }
+
+    @Test
+    void malformedJsonBodyReturnsBadRequestEnvelope() throws Exception {
+        mockMvc.perform(post("/appointment/availability")
+                        .with(dentistJwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{invalid"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Invalid request"));
+
+        verifyNoInteractions(availabilityService);
+    }
+
+    @Test
+    void missingSlotReturnsNotFoundWithAvailabilityMessage() throws Exception {
+        when(availabilityService.block(eq(404), eq("Leave"), any(AppointmentActor.class)))
+                .thenThrow(new AppointmentNotFoundException("Availability slot not found"));
+
+        mockMvc.perform(put("/appointment/availability/{id}/block", 404)
+                        .with(dentistJwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Leave\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Availability slot not found"));
+    }
+
     private RequestPostProcessor patientJwt() {
         return jwt()
                 .jwt(token -> token
@@ -283,6 +337,11 @@ class DentistAvailabilityControllerSecurityTest {
         DentistAvailabilityController dentistAvailabilityController(
                 DentistAvailabilityService dentistAvailabilityService) {
             return new DentistAvailabilityController(dentistAvailabilityService);
+        }
+
+        @Bean
+        GlobalExceptionHandler globalExceptionHandler() {
+            return new GlobalExceptionHandler();
         }
 
         @Bean

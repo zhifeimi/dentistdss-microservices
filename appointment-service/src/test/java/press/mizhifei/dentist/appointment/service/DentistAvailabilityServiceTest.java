@@ -368,6 +368,32 @@ class DentistAvailabilityServiceTest {
     }
 
     @Test
+    void dentistCannotCreateOrBlockInAnotherClinic() {
+        DentistAvailabilityRequest crossClinicCreate = new DentistAvailabilityRequest(
+                7L,
+                9L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                LocalDate.of(2026, 12, 8),
+                null);
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> service.create(crossClinicCreate, dentistActor(7L, 3L)));
+        verifyNoInteractions(availabilityRepository, appointmentRepository, clinicServiceClient);
+
+        DentistAvailability otherClinicSlot = slotEntity(10, 7L, 9L, LocalDate.of(2026, 12, 8));
+        when(availabilityRepository.findById(10)).thenReturn(Optional.of(otherClinicSlot));
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> service.block(10, "Leave", dentistActor(7L, 3L)));
+        verify(availabilityRepository, never()).save(any());
+    }
+
+    @Test
     void clinicAdminCannotScheduleDentistOutsideClinic() {
         when(clinicServiceClient.getClinicDentists(3L))
                 .thenReturn(ApiResponse.success(List.of(new ClinicDentistResponse(8L))));
@@ -405,6 +431,50 @@ class DentistAvailabilityServiceTest {
                 null);
 
         List<DentistAvailabilityResponse> created = service.create(request, clinicAdminActor(99L, 3L));
+
+        assertEquals(1, created.size());
+        verify(availabilityRepository).saveAll(anyList());
+    }
+
+    @Test
+    void systemAdminCannotCreateForDentistOutsideClinic() {
+        when(clinicServiceClient.getClinicDentists(3L))
+                .thenReturn(ApiResponse.success(List.of(new ClinicDentistResponse(8L))));
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                LocalDate.of(2026, 12, 8),
+                null);
+
+        InvalidAppointmentRequestException ex = assertThrows(
+                InvalidAppointmentRequestException.class,
+                () -> service.create(request, systemAdminActor()));
+
+        assertEquals("Dentist does not belong to clinic", ex.getMessage());
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void systemAdminCanCreateForDentistInClinic() {
+        when(clinicServiceClient.getClinicDentists(3L))
+                .thenReturn(ApiResponse.success(List.of(new ClinicDentistResponse(7L))));
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                LocalDate.of(2026, 12, 8),
+                null);
+
+        List<DentistAvailabilityResponse> created = service.create(request, systemAdminActor());
 
         assertEquals(1, created.size());
         verify(availabilityRepository).saveAll(anyList());
@@ -481,15 +551,20 @@ class DentistAvailabilityServiceTest {
     }
 
     @Test
-    void blockSlotOfOtherClinicIsDenied() {
+    void blockAndDeleteSlotOfOtherClinicIsDenied() {
         DentistAvailability otherClinicSlot = slotEntity(10, 7L, 9L, LocalDate.of(2026, 12, 8));
         when(availabilityRepository.findById(10)).thenReturn(Optional.of(otherClinicSlot));
 
         assertThrows(
                 AccessDeniedException.class,
                 () -> service.block(10, "Leave", clinicAdminActor(99L, 3L)));
+        assertThrows(
+                AccessDeniedException.class,
+                () -> service.delete(10, clinicAdminActor(99L, 3L)));
 
         verify(availabilityRepository, never()).save(any());
+        verify(availabilityRepository, never()).delete(any());
+        verifyNoInteractions(clinicServiceClient);
     }
 
     @Test
@@ -511,18 +586,23 @@ class DentistAvailabilityServiceTest {
     }
 
     @Test
-    void missingSlotIdThrowsNotFound() {
+    void missingSlotIdThrowsNotFoundWithAvailabilityMessage() {
         when(availabilityRepository.findById(404)).thenReturn(Optional.empty());
 
-        assertThrows(
+        AppointmentNotFoundException blockEx = assertThrows(
                 AppointmentNotFoundException.class,
                 () -> service.block(404, "Leave", dentistActor(7L, 3L)));
-        assertThrows(
+        assertEquals("Availability slot not found", blockEx.getMessage());
+
+        AppointmentNotFoundException unblockEx = assertThrows(
                 AppointmentNotFoundException.class,
                 () -> service.unblock(404, dentistActor(7L, 3L)));
-        assertThrows(
+        assertEquals("Availability slot not found", unblockEx.getMessage());
+
+        AppointmentNotFoundException deleteEx = assertThrows(
                 AppointmentNotFoundException.class,
                 () -> service.delete(404, dentistActor(7L, 3L)));
+        assertEquals("Availability slot not found", deleteEx.getMessage());
     }
 
     @Test
@@ -646,17 +726,27 @@ class DentistAvailabilityServiceTest {
     }
 
     @Test
-    void clinicAdminCannotBlockDentistOutsideClinicEvenIfSlotMatchesClinicId() {
-        DentistAvailability slot = slotEntity(10, 7L, 3L, LocalDate.of(2026, 12, 8));
+    void clinicAdminCanBlockAndDeleteFormerDentistsSlotInOwnClinic() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        DentistAvailability slot = slotEntity(10, 7L, 3L, date);
         when(availabilityRepository.findById(10)).thenReturn(Optional.of(slot));
-        when(clinicServiceClient.getClinicDentists(3L))
-                .thenReturn(ApiResponse.success(List.of(new ClinicDentistResponse(8L))));
+        when(appointmentRepository.findConflictingAppointments(
+                7L,
+                date,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                List.of(
+                        AppointmentStatus.CANCELLED,
+                        AppointmentStatus.COMPLETED,
+                        AppointmentStatus.NO_SHOW)))
+                .thenReturn(List.of());
 
-        assertThrows(
-                AccessDeniedException.class,
-                () -> service.block(10, "Leave", clinicAdminActor(99L, 3L)));
+        DentistAvailabilityResponse blocked = service.block(10, "Dentist departed", clinicAdminActor(99L, 3L));
+        assertTrue(blocked.isBlocked());
 
-        verify(availabilityRepository, never()).save(any());
+        service.delete(10, clinicAdminActor(99L, 3L));
+        verify(availabilityRepository).delete(slot);
+        verifyNoInteractions(clinicServiceClient);
     }
 
     @Test
@@ -747,6 +837,10 @@ class DentistAvailabilityServiceTest {
 
     private AppointmentActor clinicAdminActor(long userId, long clinicId) {
         return new AppointmentActor(userId, Set.of("CLINIC_ADMIN"), clinicId);
+    }
+
+    private AppointmentActor systemAdminActor() {
+        return new AppointmentActor(1L, Set.of("SYSTEM_ADMIN"), null);
     }
 
     private DentistAvailability slotEntity(int id, long dentistId, long clinicId, LocalDate date) {

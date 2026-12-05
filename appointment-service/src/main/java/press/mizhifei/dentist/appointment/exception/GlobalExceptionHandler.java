@@ -3,10 +3,13 @@ package press.mizhifei.dentist.appointment.exception;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import press.mizhifei.dentist.appointment.dto.ApiResponse;
 
 @Slf4j
@@ -16,8 +19,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AppointmentNotFoundException.class)
     public ResponseEntity<ApiResponse<Object>> handleNotFound(
             AppointmentNotFoundException exception) {
+        String message = exception.getMessage();
+        if (message == null || message.isBlank()) {
+            message = "Appointment not found";
+        }
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                .body(ApiResponse.error("Appointment not found"));
+                .body(ApiResponse.error(message));
     }
 
     @ExceptionHandler(InvalidAppointmentRequestException.class)
@@ -58,9 +65,14 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error("Validation failed"));
     }
 
-    @ExceptionHandler(IllegalArgumentException.class)
+    @ExceptionHandler({
+            IllegalArgumentException.class,
+            MissingServletRequestParameterException.class,
+            MethodArgumentTypeMismatchException.class,
+            HttpMessageNotReadableException.class
+    })
     public ResponseEntity<ApiResponse<Object>> handleIllegalArgument(
-            IllegalArgumentException exception) {
+            Exception exception) {
         log.warn("Invalid appointment request");
         return ResponseEntity.badRequest()
                 .body(ApiResponse.error("Invalid request"));

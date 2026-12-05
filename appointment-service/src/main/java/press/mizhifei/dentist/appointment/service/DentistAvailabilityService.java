@@ -115,7 +115,7 @@ public class DentistAvailabilityService {
             throw new InvalidAppointmentRequestException(
                     "Dentist ID, clinic ID, start time, and end time are required");
         }
-        boolean needsDentistMembershipCheck = authorizeWriteScope(
+        authorizeWriteScope(
                 request.dentistId(),
                 request.clinicId(),
                 actor);
@@ -126,10 +126,7 @@ public class DentistAvailabilityService {
         boolean recurring = Boolean.TRUE.equals(request.isRecurring());
         List<LocalDate> targetDates = resolveTargetDates(request, recurring);
 
-        if (needsDentistMembershipCheck
-                && !isDentistInClinic(request.clinicId(), request.dentistId())) {
-            throw new AccessDeniedException("Dentist does not belong to clinic");
-        }
+        verifyDentistMembershipForCreate(request.dentistId(), request.clinicId(), actor);
 
         appointmentRepository.acquireDentistScheduleLock(request.dentistId());
 
@@ -218,18 +215,13 @@ public class DentistAvailabilityService {
             AppointmentActor actor) {
         requireWriteRole(actor);
         if (id == null) {
-            throw new AppointmentNotFoundException();
+            throw new AppointmentNotFoundException("Availability slot not found");
         }
         DentistAvailability slot = availabilityRepository.findById(id)
-                .orElseThrow(AppointmentNotFoundException::new);
-        boolean needsDentistMembershipCheck = authorizeWriteScope(
-                slot.getDentistId(),
-                slot.getClinicId(),
-                actor);
-        if (needsDentistMembershipCheck
-                && !isDentistInClinic(slot.getClinicId(), slot.getDentistId())) {
-            throw new AccessDeniedException("Dentist does not belong to clinic");
-        }
+                .orElseThrow(() -> new AppointmentNotFoundException("Availability slot not found"));
+        // Id-based edits/deletes are scoped by the slot's recorded clinic so clinic admins
+        // can clean up leftover slots after a dentist leaves the clinic.
+        authorizeWriteScope(slot.getDentistId(), slot.getClinicId(), actor);
         return slot;
     }
 
@@ -243,27 +235,41 @@ public class DentistAvailabilityService {
     }
 
     /**
-     * Checks whether the actor has local write scope for (dentistId, clinicId).
-     * Returns {@code true} when clinic-dentist membership must still be verified
-     * against clinic-service (CLINIC_ADMIN writes).
+     * Checks whether the actor has write scope for (dentistId, clinicId).
      */
-    private boolean authorizeWriteScope(
+    private void authorizeWriteScope(
             Long dentistId,
             Long clinicId,
             AppointmentActor actor) {
         if (actor.isSystemAdmin()) {
-            return false;
+            return;
         }
         if (actor.isDentist()
                 && Objects.equals(dentistId, actor.userId())
                 && Objects.equals(clinicId, actor.requiredClinicId())) {
-            return false;
+            return;
         }
         if (actor.isClinicAdministrator()
                 && Objects.equals(clinicId, actor.requiredClinicId())) {
-            return true;
+            return;
         }
         throw new AccessDeniedException("Availability access is denied");
+    }
+
+    private void verifyDentistMembershipForCreate(
+            Long dentistId,
+            Long clinicId,
+            AppointmentActor actor) {
+        if (actor.isSystemAdmin()) {
+            if (!isDentistInClinic(clinicId, dentistId)) {
+                throw new InvalidAppointmentRequestException("Dentist does not belong to clinic");
+            }
+            return;
+        }
+        boolean selfDentist = actor.isDentist() && Objects.equals(dentistId, actor.userId());
+        if (!selfDentist && actor.isClinicAdministrator() && !isDentistInClinic(clinicId, dentistId)) {
+            throw new AccessDeniedException("Dentist does not belong to clinic");
+        }
     }
 
     private boolean isDentistInClinic(Long clinicId, Long dentistId) {
