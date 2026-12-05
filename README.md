@@ -27,7 +27,7 @@ Centralized security architecture where API Gateway handles JWT validation while
 - **System Service**: Port 8086 - System configuration, user roles
 
 ### Other Services
-- **Notification Service**: Port 8088 - Email, SMS, push notifications
+- **Notification Service**: Port 8088 - Email and in-app notifications (SMS and push are not configured)
 - **GenAI Service**: Port 8084 - AI chatbots, self-hosted OpenAI-compatible integration
 - **Audit Service**: Port 8087 - Activity logging, compliance
 - **Admin Server**: Port 9090 - Service monitoring, health checks

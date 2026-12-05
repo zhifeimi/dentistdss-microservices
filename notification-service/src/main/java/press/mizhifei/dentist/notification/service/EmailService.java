@@ -38,7 +38,7 @@ public class EmailService {
             userEmail = userProfileContactClient.getUserEmail(userId);
         } catch (Exception e) {
             log.error("Failed to fetch email for user {}: {}", userId, e.getMessage());
-            throw new EmailSendException("No email address for user " + userId, e);
+            throw new EmailSendException("Could not look up email address for user " + userId, e);
         }
         if (userEmail == null || userEmail.isBlank()) {
             log.warn("No email address available for user {}", userId);

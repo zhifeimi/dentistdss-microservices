@@ -118,7 +118,7 @@ public class NotificationService {
             }
             notificationRepository.save(notification);
         } catch (Exception e) {
-            log.error("Failed to send notification {}: {}", notification.getId(), e.getMessage());
+            log.error("Failed to send notification {}", notification.getId(), e);
             notification.setStatus(NotificationStatus.FAILED);
             notificationRepository.save(notification);
         }

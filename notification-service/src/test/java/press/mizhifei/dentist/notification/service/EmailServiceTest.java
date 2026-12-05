@@ -39,7 +39,7 @@ class EmailServiceTest {
     }
 
     @Test
-    void missingContactDoesNotSendToFallbackAddress() {
+    void contactLookupFailureDoesNotSendToFallbackAddress() {
         when(userProfileContactClient.getUserEmail(42L))
                 .thenThrow(new RuntimeException("user-profile unavailable"));
 
@@ -47,7 +47,7 @@ class EmailServiceTest {
                 EmailSendException.class,
                 () -> emailService.sendEmail(42L, "Reminder", "Your visit is tomorrow"));
 
-        assertEquals("No email address for user 42", exception.getMessage());
+        assertEquals("Could not look up email address for user 42", exception.getMessage());
         verify(mailSender, never()).send(any(SimpleMailMessage.class));
         verifyNoInteractions(mailSender);
     }
