@@ -8,11 +8,9 @@ import org.springframework.transaction.annotation.Transactional;
 import press.mizhifei.dentist.appointment.client.ClinicClosureResponse;
 import press.mizhifei.dentist.appointment.client.ClinicDentistResponse;
 import press.mizhifei.dentist.appointment.client.ClinicServiceClient;
-import press.mizhifei.dentist.appointment.dto.ApiResponse;
 import press.mizhifei.dentist.appointment.dto.DentistAvailabilityRequest;
 import press.mizhifei.dentist.appointment.dto.DentistAvailabilityResponse;
 import press.mizhifei.dentist.appointment.exception.AppointmentConflictException;
-import press.mizhifei.dentist.appointment.exception.AppointmentDependencyUnavailableException;
 import press.mizhifei.dentist.appointment.exception.AppointmentNotFoundException;
 import press.mizhifei.dentist.appointment.exception.InvalidAppointmentRequestException;
 import press.mizhifei.dentist.appointment.model.AppointmentStatus;
@@ -31,7 +29,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
-import java.util.function.Supplier;
 
 /**
  * Manages dentist availability windows (creation, listing, blocking, and deletion).
@@ -60,9 +57,6 @@ public class DentistAvailabilityService {
             LocalDate startDate,
             LocalDate endDate,
             AppointmentActor actor) {
-        if (actor == null) {
-            throw new AccessDeniedException("Availability access is denied");
-        }
         boolean systemAdmin = actor.isSystemAdmin();
         Long scopedClinicId = null;
         if (!systemAdmin) {
@@ -76,10 +70,6 @@ public class DentistAvailabilityService {
             } else {
                 throw new AccessDeniedException("Availability access is denied");
             }
-        }
-        if (dentistId == null || startDate == null || endDate == null) {
-            throw new InvalidAppointmentRequestException(
-                    "Dentist ID, start date, and end date are required");
         }
         if (endDate.isBefore(startDate)) {
             throw new InvalidAppointmentRequestException(
@@ -107,14 +97,6 @@ public class DentistAvailabilityService {
             DentistAvailabilityRequest request,
             AppointmentActor actor) {
         requireWriteRole(actor);
-        if (request == null
-                || request.dentistId() == null
-                || request.clinicId() == null
-                || request.startTime() == null
-                || request.endTime() == null) {
-            throw new InvalidAppointmentRequestException(
-                    "Dentist ID, clinic ID, start time, and end time are required");
-        }
         authorizeWriteScope(
                 request.dentistId(),
                 request.clinicId(),
@@ -132,13 +114,13 @@ public class DentistAvailabilityService {
 
         List<DentistAvailability> toSave = new ArrayList<>();
         for (LocalDate date : targetDates) {
-            ClinicClosureResponse closure = clinicClosure(request.clinicId(), date);
-            if (closure.closed() || !closure.allows(request.startTime(), request.endTime())) {
+            ClinicClosureResponse closure = ClinicServiceCalls.require(
+                    () -> clinicServiceClient.getClosure(request.clinicId(), date.toString()));
+            if (!closure.allows(request.startTime(), request.endTime())) {
                 if (recurring) {
                     continue;
                 }
-                throw new InvalidAppointmentRequestException(
-                        closureViolationMessage(closure, date));
+                throw new InvalidAppointmentRequestException(closure.violationMessage(date));
             }
             ensureNoOverlap(request.dentistId(), date, request.startTime(), request.endTime());
             toSave.add(DentistAvailability.builder()
@@ -214,9 +196,6 @@ public class DentistAvailabilityService {
             Integer id,
             AppointmentActor actor) {
         requireWriteRole(actor);
-        if (id == null) {
-            throw new AppointmentNotFoundException("Availability slot not found");
-        }
         DentistAvailability slot = availabilityRepository.findById(id)
                 .orElseThrow(() -> new AppointmentNotFoundException("Availability slot not found"));
         // Id-based edits/deletes are scoped by the slot's recorded clinic so clinic admins
@@ -226,10 +205,9 @@ public class DentistAvailabilityService {
     }
 
     private void requireWriteRole(AppointmentActor actor) {
-        if (actor == null
-                || (!actor.isSystemAdmin()
-                        && !actor.isDentist()
-                        && !actor.isClinicAdministrator())) {
+        if (!actor.isSystemAdmin()
+                && !actor.isDentist()
+                && !actor.isClinicAdministrator()) {
             throw new AccessDeniedException("Availability access is denied");
         }
     }
@@ -273,7 +251,7 @@ public class DentistAvailabilityService {
     }
 
     private boolean isDentistInClinic(Long clinicId, Long dentistId) {
-        List<ClinicDentistResponse> dentists = callClinicService(
+        List<ClinicDentistResponse> dentists = ClinicServiceCalls.require(
                 () -> clinicServiceClient.getClinicDentists(clinicId));
         return dentists.stream()
                 .anyMatch(dentist -> dentist != null && Objects.equals(dentist.id(), dentistId));
@@ -340,31 +318,5 @@ public class DentistAvailabilityService {
             throw new AppointmentConflictException(
                     "Availability slot overlaps with an existing slot on " + date);
         }
-    }
-
-    private ClinicClosureResponse clinicClosure(Long clinicId, LocalDate date) {
-        return callClinicService(() -> clinicServiceClient.getClosure(clinicId, date.toString()));
-    }
-
-    private <T> T callClinicService(Supplier<ApiResponse<T>> call) {
-        ApiResponse<T> response;
-        try {
-            response = call.get();
-        } catch (Exception exception) {
-            throw new AppointmentDependencyUnavailableException(exception);
-        }
-        if (response == null || !response.isSuccess() || response.getDataObject() == null) {
-            throw new AppointmentDependencyUnavailableException();
-        }
-        return response.getDataObject();
-    }
-
-    private static String closureViolationMessage(ClinicClosureResponse closure, LocalDate date) {
-        String reason = closure.reason() == null ? "" : " (" + closure.reason() + ")";
-        if (closure.closed()) {
-            return "The clinic is closed on " + date + reason;
-        }
-        return "On " + date + " the clinic is only open " + closure.openTime()
-                + "–" + closure.closeTime() + reason;
     }
 }

@@ -19,12 +19,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AppointmentNotFoundException.class)
     public ResponseEntity<ApiResponse<Object>> handleNotFound(
             AppointmentNotFoundException exception) {
-        String message = exception.getMessage();
-        if (message == null || message.isBlank()) {
-            message = "Appointment not found";
-        }
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                .body(ApiResponse.error(message));
+                .body(ApiResponse.error(exception.getMessage()));
     }
 
     @ExceptionHandler(InvalidAppointmentRequestException.class)

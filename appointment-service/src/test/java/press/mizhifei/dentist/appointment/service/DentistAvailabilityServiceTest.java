@@ -160,6 +160,28 @@ class DentistAvailabilityServiceTest {
     }
 
     @Test
+    void recurringCreateLandsOnRequestedWeekdayIncludingSunday() {
+        // Today (fixed clock) is Monday 2026-12-07; the PWA sends 0 for Sunday.
+        DentistAvailabilityRequest wednesdays = new DentistAvailabilityRequest(
+                7L, 3L, 3, LocalTime.of(9, 0), LocalTime.of(12, 0), true,
+                LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 23));
+        assertEquals(
+                List.of(LocalDate.of(2026, 12, 9), LocalDate.of(2026, 12, 16), LocalDate.of(2026, 12, 23)),
+                service.create(wednesdays, dentistActor(7L, 3L)).stream()
+                        .map(DentistAvailabilityResponse::date)
+                        .toList());
+
+        DentistAvailabilityRequest sundays = new DentistAvailabilityRequest(
+                7L, 3L, 0, LocalTime.of(9, 0), LocalTime.of(12, 0), true,
+                LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 23));
+        List<DentistAvailabilityResponse> created = service.create(sundays, dentistActor(7L, 3L));
+        assertEquals(
+                List.of(LocalDate.of(2026, 12, 13), LocalDate.of(2026, 12, 20)),
+                created.stream().map(DentistAvailabilityResponse::date).toList());
+        assertTrue(created.stream().allMatch(slot -> slot.dayOfWeek() == 0 && "SUNDAY".equals(slot.dayName())));
+    }
+
+    @Test
     void rejectsOverlapWithExistingSlot() {
         LocalDate date = LocalDate.of(2026, 12, 8);
         DentistAvailability existing = DentistAvailability.builder()
@@ -656,20 +678,13 @@ class DentistAvailabilityServiceTest {
         LocalDate date = LocalDate.of(2026, 12, 8);
         DentistAvailability slot = slotEntity(10, 7L, 3L, date);
         when(availabilityRepository.findById(10)).thenReturn(Optional.of(slot));
-        when(appointmentRepository.findConflictingAppointments(
-                7L,
-                date,
-                LocalTime.of(9, 0),
-                LocalTime.of(12, 0),
-                List.of(
-                        AppointmentStatus.CANCELLED,
-                        AppointmentStatus.COMPLETED,
-                        AppointmentStatus.NO_SHOW)))
-                .thenReturn(List.of());
 
         service.delete(10, dentistActor(7L, 3L));
 
-        verify(appointmentRepository).findConflictingAppointments(
+        // The check and the delete both run under the lock bookings also take.
+        InOrder order = inOrder(appointmentRepository, availabilityRepository);
+        order.verify(appointmentRepository).acquireDentistScheduleLock(7L);
+        order.verify(appointmentRepository).findConflictingAppointments(
                 7L,
                 date,
                 LocalTime.of(9, 0),
@@ -678,7 +693,7 @@ class DentistAvailabilityServiceTest {
                         AppointmentStatus.CANCELLED,
                         AppointmentStatus.COMPLETED,
                         AppointmentStatus.NO_SHOW));
-        verify(availabilityRepository).delete(slot);
+        order.verify(availabilityRepository).delete(slot);
     }
 
     @Test
@@ -722,6 +737,22 @@ class DentistAvailabilityServiceTest {
                 AppointmentDependencyUnavailableException.class,
                 () -> service.create(request, clinicAdminActor(99L, 3L)));
 
+        verify(availabilityRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void unknownClinicIsBadRequestNotOutage() {
+        doThrow(mock(FeignException.NotFound.class))
+                .when(clinicServiceClient).getClinicDentists(404L);
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L, 404L, null, LocalTime.of(9, 0), LocalTime.of(12, 0), false,
+                LocalDate.of(2026, 12, 8), null);
+
+        InvalidAppointmentRequestException exception = assertThrows(
+                InvalidAppointmentRequestException.class,
+                () -> service.create(request, systemAdminActor()));
+        assertEquals("Clinic not found", exception.getMessage());
         verify(availabilityRepository, never()).saveAll(anyList());
     }
 

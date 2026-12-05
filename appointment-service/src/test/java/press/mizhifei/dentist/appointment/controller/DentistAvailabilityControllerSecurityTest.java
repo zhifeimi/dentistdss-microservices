@@ -161,22 +161,32 @@ class DentistAvailabilityControllerSecurityTest {
                         .header("X-User-Roles", "SYSTEM_ADMIN")
                         .header("X-Clinic-ID", "999")
                         .contentType(MediaType.APPLICATION_JSON)
+                        // The PWA's weekly create body (scheduleApi.createAvailabilitySlot).
                         .content("""
                                 {
                                   "dentistId": 15,
                                   "clinicId": 7,
-                                  "startTime": "09:00:00",
-                                  "endTime": "12:00:00",
-                                  "isRecurring": false,
-                                  "effectiveFrom": "2026-12-07"
+                                  "dayOfWeek": 0,
+                                  "startTime": "09:00",
+                                  "endTime": "12:00",
+                                  "isRecurring": true,
+                                  "effectiveFrom": "2026-12-07",
+                                  "effectiveUntil": "2027-03-07"
                                 }
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.dataObject[0].id").value(1));
 
+        ArgumentCaptor<DentistAvailabilityRequest> requestCaptor =
+                ArgumentCaptor.forClass(DentistAvailabilityRequest.class);
         ArgumentCaptor<AppointmentActor> actorCaptor = ArgumentCaptor.forClass(AppointmentActor.class);
-        verify(availabilityService).create(any(DentistAvailabilityRequest.class), actorCaptor.capture());
+        verify(availabilityService).create(requestCaptor.capture(), actorCaptor.capture());
+        assertEquals(
+                new DentistAvailabilityRequest(
+                        15L, 7L, 0, LocalTime.of(9, 0), LocalTime.of(12, 0), true,
+                        LocalDate.of(2026, 12, 7), LocalDate.of(2027, 3, 7)),
+                requestCaptor.getValue());
         AppointmentActor actor = actorCaptor.getValue();
         assertEquals(15L, actor.userId());
         assertEquals(7L, actor.clinicId());

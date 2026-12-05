@@ -58,7 +58,8 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
             @Param("nonBlockingStatuses") List<AppointmentStatus> nonBlockingStatuses);
 
     /**
-     * Serializes appointment writes for a dentist for the current transaction.
+     * Serializes one dentist's schedule writes (appointments and availability
+     * slots) for the current transaction.
      * PostgreSQL releases the advisory lock automatically at transaction end.
      */
     @Query(nativeQuery = true, value = "SELECT 1 FROM pg_advisory_xact_lock(:dentistId)")
