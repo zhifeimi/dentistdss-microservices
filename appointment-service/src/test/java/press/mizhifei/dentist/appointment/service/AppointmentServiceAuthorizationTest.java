@@ -48,6 +48,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class AppointmentServiceAuthorizationTest {
@@ -607,6 +608,50 @@ class AppointmentServiceAuthorizationTest {
                 patientActor());
 
         assertEquals(34, slots.size());
+    }
+
+    @Test
+    void createFailsWhenSlotIsDeletedWhileWaitingForScheduleLock() {
+        AppointmentRequest request = validRequest();
+        // First read passes; the re-check under the lock sees the slot gone.
+        when(availabilityRepository.findAvailableSlots(84L, 7L, request.getAppointmentDate()))
+                .thenReturn(List.of(openSlot(request.getAppointmentDate())), List.of());
+
+        assertThrows(
+                InvalidAppointmentRequestException.class,
+                () -> service.createAppointment(request, patientActor()));
+
+        verify(appointmentRepository).acquireDentistScheduleLock(84L);
+        verifyNoMoreInteractions(appointmentRepository);
+    }
+
+    @Test
+    void rescheduleFailsWhenSlotIsDeletedWhileWaitingForScheduleLock() {
+        LocalDate newDate = LocalDate.now().plusDays(2);
+        when(appointmentRepository.findByIdAndPatientId(100L, 42L))
+                .thenReturn(Optional.of(appointment(100L, 42L, 84L, 7L)));
+        when(availabilityRepository.findAvailableSlots(84L, 7L, newDate))
+                .thenReturn(List.of(openSlot(newDate)), List.of());
+
+        assertThrows(
+                InvalidAppointmentRequestException.class,
+                () -> service.rescheduleAppointment(
+                        100L, newDate, LocalTime.of(11, 0), LocalTime.of(11, 30), patientActor()));
+
+        verify(appointmentRepository).findByIdAndPatientId(100L, 42L);
+        verify(appointmentRepository).acquireDentistScheduleLock(84L);
+        verifyNoMoreInteractions(appointmentRepository);
+    }
+
+    private DentistAvailability openSlot(LocalDate date) {
+        return DentistAvailability.builder()
+                .dentistId(84L)
+                .clinicId(7L)
+                .availableDate(date)
+                .startTime(LocalTime.of(8, 0))
+                .endTime(LocalTime.of(17, 0))
+                .isBlocked(false)
+                .build();
     }
 
     @Test

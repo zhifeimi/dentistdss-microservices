@@ -6,6 +6,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import press.mizhifei.dentist.appointment.dto.ApiResponse;
 
+import java.util.List;
+
 /**
  *
  * @author zhifeimi
@@ -30,6 +32,10 @@ public interface ClinicServiceClient {
     ApiResponse<ClinicClosureResponse> getClosure(
             @PathVariable("clinicId") Long clinicId,
             @RequestParam("date") String date);
+
+    @GetMapping("/{clinicId}/dentists")
+    ApiResponse<List<ClinicDentistResponse>> getClinicDentists(
+            @PathVariable("clinicId") Long clinicId);
 }
 
 
