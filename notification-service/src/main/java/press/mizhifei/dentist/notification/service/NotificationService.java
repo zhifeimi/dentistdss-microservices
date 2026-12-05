@@ -4,10 +4,12 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 import press.mizhifei.dentist.notification.dto.NotificationRequest;
 import press.mizhifei.dentist.notification.dto.NotificationResponse;
 import press.mizhifei.dentist.notification.model.Notification;
@@ -51,6 +53,7 @@ public class NotificationService {
                     .findByNameAndIsActiveTrue(request.getTemplateName())
                     .orElseThrow(() -> new IllegalArgumentException("Template not found: " + request.getTemplateName()));
             
+            NotificationType type = requireConfiguredChannel(template.getType());
             String body = processTemplate(template.getBodyTemplate(), request.getTemplateVariables());
             String subject = template.getSubject() != null ? 
                     processTemplate(template.getSubject(), request.getTemplateVariables()) : 
@@ -59,7 +62,7 @@ public class NotificationService {
             notification = Notification.builder()
                     .userId(request.getUserId())
                     .templateId(template.getId())
-                    .type(template.getType())
+                    .type(type)
                     .subject(subject)
                     .body(body)
                     .scheduledFor(request.getScheduledFor())
@@ -67,9 +70,10 @@ public class NotificationService {
                     .build();
         } else {
             // Direct notification
+            NotificationType type = resolveNotificationType(request.getType());
             notification = Notification.builder()
                     .userId(request.getUserId())
-                    .type(NotificationType.valueOf(request.getType()))
+                    .type(type)
                     .subject(request.getSubject())
                     .body(request.getBody())
                     .scheduledFor(request.getScheduledFor())
@@ -101,17 +105,10 @@ public class NotificationService {
                     notification.setStatus(NotificationStatus.SENT);
                     notification.setSentAt(LocalDateTime.now());
                 }
-                case SMS -> {
-                    // TODO: Implement SMS service
-                    log.info("SMS notification to user {}: {}", notification.getUserId(), notification.getBody());
-                    notification.setStatus(NotificationStatus.SENT);
-                    notification.setSentAt(LocalDateTime.now());
-                }
-                case PUSH -> {
-                    // TODO: Implement push notification service
-                    log.info("Push notification to user {}: {}", notification.getUserId(), notification.getBody());
-                    notification.setStatus(NotificationStatus.SENT);
-                    notification.setSentAt(LocalDateTime.now());
+                case SMS, PUSH -> {
+                    log.warn("Notification {} could not be delivered: channel {} is not configured",
+                            notification.getId(), notification.getType());
+                    notification.setStatus(NotificationStatus.FAILED);
                 }
                 case IN_APP -> {
                     // In-app notifications are just stored and shown in the UI
@@ -125,6 +122,31 @@ public class NotificationService {
             notification.setStatus(NotificationStatus.FAILED);
             notificationRepository.save(notification);
         }
+    }
+
+    private NotificationType resolveNotificationType(String rawType) {
+        if (rawType == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Notification type is required");
+        }
+        NotificationType type;
+        try {
+            type = NotificationType.valueOf(rawType);
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Unknown notification type: " + rawType,
+                    ex);
+        }
+        return requireConfiguredChannel(type);
+    }
+
+    private NotificationType requireConfiguredChannel(NotificationType type) {
+        if (type == NotificationType.SMS || type == NotificationType.PUSH) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Notification channel " + type + " is not configured");
+        }
+        return type;
     }
     
     @Transactional(readOnly = true)
