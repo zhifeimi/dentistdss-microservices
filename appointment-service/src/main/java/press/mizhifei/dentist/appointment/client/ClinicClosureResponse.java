@@ -26,4 +26,12 @@ public record ClinicClosureResponse(
         }
         return !hasSpecialHours() || (!start.isBefore(openTime) && !end.isAfter(closeTime));
     }
+
+    /** Why a booking on {@code day} was refused; use when {@link #allows} is false. */
+    public String violationMessage(LocalDate day) {
+        String suffix = reason == null ? "" : " (" + reason + ")";
+        return closed
+                ? "The clinic is closed on " + day + suffix
+                : "On " + day + " the clinic is only open " + openTime + "–" + closeTime + suffix;
+    }
 }
