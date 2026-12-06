@@ -35,8 +35,9 @@ public class PatientController {
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('SYSTEM_ADMIN', 'CLINIC_ADMIN', 'RECEPTIONIST', 'DENTIST')")
     public ResponseEntity<ApiResponse<PatientResponse>> getPatientById(@PathVariable Long id) {
-        PatientResponse patient = patientService.getPatientById(id);
-        return ResponseEntity.ok(ApiResponse.success(patient));
+        return patientService.getPatientById(id)
+                .map(patient -> ResponseEntity.ok(ApiResponse.success(patient)))
+                .orElseGet(() -> ResponseEntity.status(404).body(ApiResponse.error("Patient not found")));
     }
 
     @GetMapping("/list/all")
