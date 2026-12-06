@@ -8,10 +8,12 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.test.util.ReflectionTestUtils;
 import press.mizhifei.dentist.notification.client.UserProfileContactClient;
+import press.mizhifei.dentist.notification.config.EmailProperties;
 import press.mizhifei.dentist.notification.exception.EmailSendException;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -21,11 +23,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class EmailServiceTest {
+
+    private static final String CONFIGURED_SENDER = "sender@clinic.test";
 
     private JavaMailSender mailSender;
     private UserProfileContactClient userProfileContactClient;
@@ -35,7 +40,10 @@ class EmailServiceTest {
     void setUp() {
         mailSender = mock(JavaMailSender.class);
         userProfileContactClient = mock(UserProfileContactClient.class);
-        emailService = new EmailService(mailSender, userProfileContactClient);
+        emailService = new EmailService(
+                mailSender,
+                userProfileContactClient,
+                new EmailProperties(CONFIGURED_SENDER));
     }
 
     @Test
@@ -77,43 +85,41 @@ class EmailServiceTest {
     }
 
     @Test
-    void plainEmailUsesConfiguredFromAddress() {
-        ReflectionTestUtils.setField(emailService, "fromEmail", "clinic@dentistdss.com");
+    void everySendPathUsesConfiguredSender() throws Exception {
+        when(mailSender.createMimeMessage())
+                .thenAnswer(invocation -> new MimeMessage(Session.getInstance(new Properties())));
 
-        emailService.sendEmail("patient@example.com", "Reminder", "Your visit is tomorrow", false);
+        emailService.sendEmail("patient@example.com", "Reminder", "Plain text body", false);
+        emailService.sendEmail("patient@example.com", "Reminder", "<p>HTML body</p>", true);
+        emailService.sendVerificationEmail("patient@example.com", "verify-token");
+        emailService.sendVerificationCode("patient@example.com", "123456");
+        emailService.sendProcessingReminderEmail(
+                "clinic-admin@clinic.test", "Bright Smile", "Jane", "Doe", "jane@clinic.test", "DENTIST");
+        emailService.sendSystemAdminApprovalEmail(
+                "sysadmin@clinic.test", "Jane", "Doe", "jane@clinic.test", "Bright Smile",
+                "100 Main St", "Sydney", "NSW", "2000", "AU", "0400000000", "info@clinic.test");
+        emailService.sendNotificationEmail(
+                "patient@example.com",
+                "user_approval_request",
+                Map.of("role", "DENTIST", "user_name", "Jane Doe"));
 
-        ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
-        verify(mailSender).send(captor.capture());
-        assertEquals("clinic@dentistdss.com", captor.getValue().getFrom());
-        assertArrayEquals(new String[]{"patient@example.com"}, captor.getValue().getTo());
-    }
+        ArgumentCaptor<SimpleMailMessage> simpleCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender).send(simpleCaptor.capture());
+        assertEquals(CONFIGURED_SENDER, simpleCaptor.getValue().getFrom());
+        assertArrayEquals(new String[]{"patient@example.com"}, simpleCaptor.getValue().getTo());
 
-    @Test
-    void plainEmailFallsBackToDefaultFromAddressWhenBlank() {
-        ReflectionTestUtils.setField(emailService, "fromEmail", "  ");
-
-        emailService.sendEmail("patient@example.com", "Reminder", "Your visit is tomorrow", false);
-
-        ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
-        verify(mailSender).send(captor.capture());
-        assertEquals("noreply@dentistdss.com", captor.getValue().getFrom());
-    }
-
-    @Test
-    void htmlEmailFallsBackToDefaultFromAddressWhenBlank() throws Exception {
-        ReflectionTestUtils.setField(emailService, "fromEmail", "");
-        MimeMessage mimeMessage = new MimeMessage(Session.getInstance(new Properties()));
-        when(mailSender.createMimeMessage()).thenReturn(mimeMessage);
-
-        emailService.sendEmail("patient@example.com", "Reminder", "<p>Tomorrow</p>", true);
-
-        verify(mailSender).send(mimeMessage);
-        assertEquals("noreply@dentistdss.com", mimeMessage.getFrom()[0].toString());
+        ArgumentCaptor<MimeMessage> mimeCaptor = ArgumentCaptor.forClass(MimeMessage.class);
+        verify(mailSender, times(6)).send(mimeCaptor.capture());
+        List<MimeMessage> sentMimeMessages = mimeCaptor.getAllValues();
+        assertEquals(6, sentMimeMessages.size());
+        for (MimeMessage mimeMessage : sentMimeMessages) {
+            assertEquals(1, mimeMessage.getFrom().length);
+            assertEquals(CONFIGURED_SENDER, mimeMessage.getFrom()[0].toString());
+        }
     }
 
     @Test
     void userEmailSendsToResolvedContact() {
-        ReflectionTestUtils.setField(emailService, "fromEmail", "clinic@dentistdss.com");
         when(userProfileContactClient.getUserEmail(42L)).thenReturn("patient@example.com");
 
         emailService.sendEmail(42L, "Reminder", "Your visit is tomorrow");
@@ -121,12 +127,11 @@ class EmailServiceTest {
         ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(mailSender).send(captor.capture());
         assertArrayEquals(new String[]{"patient@example.com"}, captor.getValue().getTo());
-        assertEquals("clinic@dentistdss.com", captor.getValue().getFrom());
+        assertEquals(CONFIGURED_SENDER, captor.getValue().getFrom());
     }
 
     @Test
     void transportFailureAfterContactLookupPreservesSendFailureMessage() {
-        ReflectionTestUtils.setField(emailService, "fromEmail", "clinic@dentistdss.com");
         when(userProfileContactClient.getUserEmail(42L)).thenReturn("patient@example.com");
         doThrow(new MailSendException("SMTP down"))
                 .when(mailSender).send(any(SimpleMailMessage.class));
