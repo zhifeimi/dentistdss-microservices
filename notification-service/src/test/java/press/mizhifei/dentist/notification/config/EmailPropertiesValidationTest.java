@@ -43,11 +43,11 @@ class EmailPropertiesValidationTest {
 
     @Test
     void unresolvedPlaceholderSenderFailsStartup() {
-        runner.withPropertyValues("app.email.from-email=$" + "{MAIL_USERNAME}")
+        runner.withPropertyValues("app.email.from-email=$" + "{DENTISTDSS_TEST_UNSET_SENDER}")
                 .run(context -> {
                     assertThat(context).hasFailed();
                     String trace = Throwables.getStackTrace(context.getStartupFailure());
-                    assertThat(trace).containsAnyOf("MAIL_USERNAME", "fromEmail", "from-email");
+                    assertThat(trace).containsAnyOf("DENTISTDSS_TEST_UNSET_SENDER", "fromEmail", "from-email");
                 });
     }
 
