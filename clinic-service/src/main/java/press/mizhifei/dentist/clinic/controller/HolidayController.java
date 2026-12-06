@@ -31,9 +31,11 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.LongStream;
 
 /**
  * Holidays and one-off closures for the dashboard's Holidays page. Only the
@@ -49,6 +51,7 @@ public class HolidayController {
 
     // ponytail: one zone for "today"; per-clinic time zones if clinics outside AEST/AEDT need exact cut-overs.
     private static final ZoneId CLINIC_ZONE = ZoneId.of("Australia/Sydney");
+    private static final int MAX_CLOSURE_RANGE_DAYS = 366;
 
     private final ClinicHolidayRepository holidayRepository;
     private final ClinicRepository clinicRepository;
@@ -89,6 +92,28 @@ public class HolidayController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
         return ResponseEntity.ok(ApiResponse.success(ClinicClosureResponse.of(
                 holidayRepository.findByClinicIdOrderByHolidayDateAsc(clinicId), date)));
+    }
+
+    /**
+     * Closure and special-hours dates for {@code clinicId} within [{@code from}, {@code to}]
+     * inclusive, omitting normal operating days so schedule views can load a range in one call.
+     */
+    @GetMapping("/closures")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<ClinicClosureResponse>>> closures(
+            @PathVariable Long clinicId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        long days = ChronoUnit.DAYS.between(from, to) + 1;
+        if (from.isAfter(to) || days > MAX_CLOSURE_RANGE_DAYS) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("Invalid date range"));
+        }
+        List<ClinicHoliday> holidays = holidayRepository.findByClinicIdOrderByHolidayDateAsc(clinicId);
+        List<ClinicClosureResponse> closures = LongStream.range(0, days)
+                .mapToObj(i -> ClinicClosureResponse.of(holidays, from.plusDays(i)))
+                .filter(c -> c.closed() || c.openTime() != null)
+                .toList();
+        return ResponseEntity.ok(ApiResponse.success(closures));
     }
 
     @PostMapping
