@@ -32,6 +32,26 @@ class EmailPropertiesValidationTest {
     }
 
     @Test
+    void whitespaceSenderFailsStartup() {
+        runner.withPropertyValues("app.email.from-email=   ")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    String trace = Throwables.getStackTrace(context.getStartupFailure());
+                    assertThat(trace).contains("fromEmail").contains("from-email");
+                });
+    }
+
+    @Test
+    void unresolvedPlaceholderSenderFailsStartup() {
+        runner.withPropertyValues("app.email.from-email=$" + "{MAIL_USERNAME}")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    String trace = Throwables.getStackTrace(context.getStartupFailure());
+                    assertThat(trace).containsAnyOf("MAIL_USERNAME", "fromEmail", "from-email");
+                });
+    }
+
+    @Test
     void invalidSenderFailsStartup() {
         runner.withPropertyValues("app.email.from-email=not-an-address")
                 .run(context -> {

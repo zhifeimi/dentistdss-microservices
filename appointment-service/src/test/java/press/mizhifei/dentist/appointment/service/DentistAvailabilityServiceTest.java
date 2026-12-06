@@ -3,6 +3,9 @@ package press.mizhifei.dentist.appointment.service;
 import feign.FeignException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.InOrder;
 import org.springframework.security.access.AccessDeniedException;
 import tools.jackson.databind.json.JsonMapper;
@@ -28,10 +31,12 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -217,6 +222,36 @@ class DentistAvailabilityServiceTest {
         List<DentistAvailabilityResponse> created = service.create(request, dentistActor(7L, 3L));
 
         assertEquals(3, created.size());
+        assertEquals(
+                List.of(
+                        LocalDate.of(2026, 12, 7),
+                        LocalDate.of(2026, 12, 14),
+                        LocalDate.of(2026, 12, 28)),
+                created.stream().map(DentistAvailabilityResponse::date).toList());
+        assertTrue(created.stream().noneMatch(slot -> slot.date().equals(closedDate)));
+    }
+
+    @Test
+    void closureRangeIgnoresNullEntries() {
+        LocalDate closedDate = LocalDate.of(2026, 12, 21);
+        when(clinicServiceClient.getClosures(3L, "2026-12-07", "2026-12-28"))
+                .thenReturn(ApiResponse.success(Arrays.asList(
+                        null,
+                        new ClinicClosureResponse(null, true, null, null, "Malformed"),
+                        new ClinicClosureResponse(closedDate, true, null, null, "Holiday"))));
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                1,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                true,
+                LocalDate.of(2026, 12, 7),
+                LocalDate.of(2026, 12, 28));
+
+        List<DentistAvailabilityResponse> created = service.create(request, dentistActor(7L, 3L));
+
         assertEquals(
                 List.of(
                         LocalDate.of(2026, 12, 7),
@@ -502,6 +537,8 @@ class DentistAvailabilityServiceTest {
                 () -> service.create(request, clinicAdminActor(99L, 3L)));
 
         verify(availabilityRepository, never()).saveAll(anyList());
+        verify(clinicServiceClient, never()).getClosures(any(), any(), any());
+        verify(appointmentRepository, never()).acquireDentistScheduleLock(any());
     }
 
     @Test
@@ -587,6 +624,7 @@ class DentistAvailabilityServiceTest {
 
         List<DentistAvailabilityResponse> created = service.create(request, systemAdminActor());
         assertEquals(1, created.size());
+        verify(availabilityRepository).saveAll(anyList());
         Integer slotId = created.getFirst().id();
         assertEquals(1, slotId);
 
@@ -606,6 +644,7 @@ class DentistAvailabilityServiceTest {
         DentistAvailabilityResponse blocked = service.block(slotId, "Maintenance", systemAdminActor());
         assertTrue(blocked.isBlocked());
         assertEquals("Maintenance", blocked.blockReason());
+        verify(availabilityRepository).save(slot);
 
         service.delete(slotId, systemAdminActor());
         verify(availabilityRepository).delete(slot);
@@ -824,20 +863,14 @@ class DentistAvailabilityServiceTest {
         order.verify(availabilityRepository).delete(slot);
     }
 
-    @Test
-    void clinicServiceOutageSurfacesAsDependencyUnavailable() {
+    @ParameterizedTest
+    @MethodSource("closureOutageRequests")
+    void closureOutageSurfacesAsDependencyUnavailable(
+            DentistAvailabilityRequest request,
+            String expectedFrom,
+            String expectedTo) {
         doThrow(mock(FeignException.class))
-                .when(clinicServiceClient).getClosures(any(), any(), any());
-
-        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
-                7L,
-                3L,
-                null,
-                LocalTime.of(9, 0),
-                LocalTime.of(12, 0),
-                false,
-                LocalDate.of(2026, 12, 8),
-                null);
+                .when(clinicServiceClient).getClosures(3L, expectedFrom, expectedTo);
 
         assertThrows(
                 AppointmentDependencyUnavailableException.class,
@@ -848,20 +881,24 @@ class DentistAvailabilityServiceTest {
     }
 
     @Test
-    void closureRangeOutageSurfacesAsDependencyUnavailable() {
-        doThrow(mock(FeignException.class))
-                .when(clinicServiceClient).getClosures(3L, "2026-12-07", "2026-12-21");
-
+    void closureRangeNullBodySurfacesAsDependencyUnavailable() {
         DentistAvailabilityRequest request = new DentistAvailabilityRequest(
                 7L,
                 3L,
-                1,
+                null,
                 LocalTime.of(9, 0),
                 LocalTime.of(12, 0),
-                true,
-                LocalDate.of(2026, 12, 7),
-                LocalDate.of(2026, 12, 21));
+                false,
+                LocalDate.of(2026, 12, 8),
+                null);
 
+        when(clinicServiceClient.getClosures(3L, "2026-12-08", "2026-12-08")).thenReturn(null);
+        assertThrows(
+                AppointmentDependencyUnavailableException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+
+        when(clinicServiceClient.getClosures(3L, "2026-12-08", "2026-12-08"))
+                .thenReturn(ApiResponse.error("Clinic service error"));
         assertThrows(
                 AppointmentDependencyUnavailableException.class,
                 () -> service.create(request, dentistActor(7L, 3L)));
@@ -1032,6 +1069,34 @@ class DentistAvailabilityServiceTest {
                 ClinicDentistResponse.class);
 
         assertEquals(7L, parsed.id());
+    }
+
+    private static Stream<Arguments> closureOutageRequests() {
+        return Stream.of(
+                Arguments.of(
+                        new DentistAvailabilityRequest(
+                                7L,
+                                3L,
+                                null,
+                                LocalTime.of(9, 0),
+                                LocalTime.of(12, 0),
+                                false,
+                                LocalDate.of(2026, 12, 8),
+                                null),
+                        "2026-12-08",
+                        "2026-12-08"),
+                Arguments.of(
+                        new DentistAvailabilityRequest(
+                                7L,
+                                3L,
+                                1,
+                                LocalTime.of(9, 0),
+                                LocalTime.of(12, 0),
+                                true,
+                                LocalDate.of(2026, 12, 7),
+                                LocalDate.of(2026, 12, 21)),
+                        "2026-12-07",
+                        "2026-12-21"));
     }
 
     private AppointmentActor dentistActor(long userId, long clinicId) {

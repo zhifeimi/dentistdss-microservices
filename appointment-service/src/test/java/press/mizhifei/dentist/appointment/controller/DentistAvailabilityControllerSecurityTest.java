@@ -134,26 +134,6 @@ class DentistAvailabilityControllerSecurityTest {
     }
 
     @Test
-    void receptionistCannotCreateAvailability() throws Exception {
-        mockMvc.perform(post("/appointment/availability")
-                        .with(receptionistJwt())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "dentistId": 15,
-                                  "clinicId": 7,
-                                  "startTime": "09:00:00",
-                                  "endTime": "12:00:00",
-                                  "isRecurring": false,
-                                  "effectiveFrom": "2026-12-07"
-                                }
-                                """))
-                .andExpect(status().isForbidden());
-
-        verifyNoInteractions(availabilityService);
-    }
-
-    @Test
     void dentistCreateUsesJwtActor() throws Exception {
         DentistAvailabilityResponse created = new DentistAvailabilityResponse(
                 1, 15L, 7L, LocalDate.of(2026, 12, 7), 1, "MONDAY",
@@ -252,15 +232,6 @@ class DentistAvailabilityControllerSecurityTest {
         verify(availabilityService).delete(12, expectedActor);
     }
 
-    @Test
-    void receptionistCannotDeleteAvailability() throws Exception {
-        mockMvc.perform(delete("/appointment/availability/{id}", 12)
-                        .with(receptionistJwt()))
-                .andExpect(status().isForbidden());
-
-        verifyNoInteractions(availabilityService);
-    }
-
     @ParameterizedTest
     @MethodSource("forbiddenWriteRequests")
     void patientAndReceptionistCannotWrite(
@@ -272,43 +243,16 @@ class DentistAvailabilityControllerSecurityTest {
         verifyNoInteractions(availabilityService);
     }
 
-    @Test
-    void createWithMissingTimesReturns400() throws Exception {
-        for (String body : List.of(
-                """
-                        {
-                          "dentistId": 15,
-                          "clinicId": 7,
-                          "isRecurring": false,
-                          "effectiveFrom": "2026-12-07"
-                        }
-                        """,
-                """
-                        {
-                          "dentistId": 15,
-                          "clinicId": 7,
-                          "startTime": "09:00",
-                          "isRecurring": false,
-                          "effectiveFrom": "2026-12-07"
-                        }
-                        """,
-                """
-                        {
-                          "dentistId": 15,
-                          "clinicId": 7,
-                          "endTime": "12:00",
-                          "isRecurring": false,
-                          "effectiveFrom": "2026-12-07"
-                        }
-                        """)) {
-            mockMvc.perform(post("/appointment/availability")
-                            .with(dentistJwt())
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(body))
-                    .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.success").value(false))
-                    .andExpect(jsonPath("$.message").value("Validation failed"));
-        }
+    @ParameterizedTest
+    @MethodSource("missingTimeRequests")
+    void createWithMissingTimesReturns400(String body) throws Exception {
+        mockMvc.perform(post("/appointment/availability")
+                        .with(dentistJwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Validation failed"));
 
         verifyNoInteractions(availabilityService);
     }
@@ -425,6 +369,36 @@ class DentistAvailabilityControllerSecurityTest {
                     actorJwt));
         }
         return cases.stream();
+    }
+
+    private static Stream<String> missingTimeRequests() {
+        return Stream.of(
+                """
+                        {
+                          "dentistId": 15,
+                          "clinicId": 7,
+                          "isRecurring": false,
+                          "effectiveFrom": "2026-12-07"
+                        }
+                        """,
+                """
+                        {
+                          "dentistId": 15,
+                          "clinicId": 7,
+                          "startTime": "09:00",
+                          "isRecurring": false,
+                          "effectiveFrom": "2026-12-07"
+                        }
+                        """,
+                """
+                        {
+                          "dentistId": 15,
+                          "clinicId": 7,
+                          "endTime": "12:00",
+                          "isRecurring": false,
+                          "effectiveFrom": "2026-12-07"
+                        }
+                        """);
     }
 
     private static RequestPostProcessor patientJwt() {

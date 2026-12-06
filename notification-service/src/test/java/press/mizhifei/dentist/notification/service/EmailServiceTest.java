@@ -1,5 +1,7 @@
 package press.mizhifei.dentist.notification.service;
 
+import jakarta.mail.Address;
+import jakarta.mail.Message;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.jupiter.api.BeforeEach;
@@ -89,32 +91,49 @@ class EmailServiceTest {
         when(mailSender.createMimeMessage())
                 .thenAnswer(invocation -> new MimeMessage(Session.getInstance(new Properties())));
 
-        emailService.sendEmail("patient@example.com", "Reminder", "Plain text body", false);
-        emailService.sendEmail("patient@example.com", "Reminder", "<p>HTML body</p>", true);
-        emailService.sendVerificationEmail("patient@example.com", "verify-token");
-        emailService.sendVerificationCode("patient@example.com", "123456");
+        emailService.sendEmail("plain@example.com", "Plain reminder", "Plain text body", false);
+        emailService.sendEmail("html@example.com", "HTML reminder", "<p>HTML body</p>", true);
+        emailService.sendVerificationEmail("verify-token@example.com", "verify-token");
+        emailService.sendVerificationCode("verify-code@example.com", "123456");
         emailService.sendProcessingReminderEmail(
                 "clinic-admin@clinic.test", "Bright Smile", "Jane", "Doe", "jane@clinic.test", "DENTIST");
         emailService.sendSystemAdminApprovalEmail(
                 "sysadmin@clinic.test", "Jane", "Doe", "jane@clinic.test", "Bright Smile",
                 "100 Main St", "Sydney", "NSW", "2000", "AU", "0400000000", "info@clinic.test");
         emailService.sendNotificationEmail(
-                "patient@example.com",
+                "notification@example.com",
                 "user_approval_request",
                 Map.of("role", "DENTIST", "user_name", "Jane Doe"));
 
         ArgumentCaptor<SimpleMailMessage> simpleCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(mailSender).send(simpleCaptor.capture());
         assertEquals(CONFIGURED_SENDER, simpleCaptor.getValue().getFrom());
-        assertArrayEquals(new String[]{"patient@example.com"}, simpleCaptor.getValue().getTo());
+        assertArrayEquals(new String[]{"plain@example.com"}, simpleCaptor.getValue().getTo());
+        assertEquals("Plain reminder", simpleCaptor.getValue().getSubject());
+
+        record ExpectedMimeEmail(String recipient, String subject) {
+        }
+        List<ExpectedMimeEmail> expectedMimeEmails = List.of(
+                new ExpectedMimeEmail("html@example.com", "HTML reminder"),
+                new ExpectedMimeEmail("verify-token@example.com", "Complete Your Registration - Dentabot"),
+                new ExpectedMimeEmail("verify-code@example.com", "Complete Your Registration - Dentabot"),
+                new ExpectedMimeEmail("clinic-admin@clinic.test", "Approve a new staff registration"),
+                new ExpectedMimeEmail("sysadmin@clinic.test", "Approve a new staff registration"),
+                new ExpectedMimeEmail("notification@example.com", "New User Registration Requires Approval"));
 
         ArgumentCaptor<MimeMessage> mimeCaptor = ArgumentCaptor.forClass(MimeMessage.class);
-        verify(mailSender, times(6)).send(mimeCaptor.capture());
+        verify(mailSender, times(expectedMimeEmails.size())).send(mimeCaptor.capture());
         List<MimeMessage> sentMimeMessages = mimeCaptor.getAllValues();
-        assertEquals(6, sentMimeMessages.size());
-        for (MimeMessage mimeMessage : sentMimeMessages) {
+        assertEquals(expectedMimeEmails.size(), sentMimeMessages.size());
+        for (int i = 0; i < expectedMimeEmails.size(); i++) {
+            MimeMessage mimeMessage = sentMimeMessages.get(i);
+            ExpectedMimeEmail expected = expectedMimeEmails.get(i);
             assertEquals(1, mimeMessage.getFrom().length);
             assertEquals(CONFIGURED_SENDER, mimeMessage.getFrom()[0].toString());
+            Address[] recipients = mimeMessage.getRecipients(Message.RecipientType.TO);
+            assertEquals(1, recipients.length);
+            assertEquals(expected.recipient(), recipients[0].toString());
+            assertEquals(expected.subject(), mimeMessage.getSubject());
         }
     }
 
