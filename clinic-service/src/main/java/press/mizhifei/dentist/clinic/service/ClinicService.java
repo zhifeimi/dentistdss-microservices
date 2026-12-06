@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import press.mizhifei.dentist.clinic.client.AppointmentServiceClient;
 import press.mizhifei.dentist.clinic.client.UserProfileServiceClient;
 import press.mizhifei.dentist.clinic.client.PatientServiceClient;
+import press.mizhifei.dentist.clinic.dto.ApiResponse;
 import press.mizhifei.dentist.clinic.dto.ClinicResponse;
 import press.mizhifei.dentist.clinic.dto.ClinicSearchRequest;
 import press.mizhifei.dentist.clinic.dto.ClinicCreateRequest;
@@ -33,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -225,36 +227,31 @@ public class ClinicService {
         clinicRepository.findById(clinicId)
                 .orElseThrow(() -> new IllegalArgumentException("Clinic not found with id: " + clinicId));
 
-        // Get all patients who have appointments in this clinic from appointment service
-        List<Long> patientIds;
-        try {
-            var response = appointmentServiceClient.getClinicPatientIds(clinicId);
-            if (response.isSuccess() && response.getDataObject() != null) {
-                patientIds = response.getDataObject();
-            } else {
-                log.warn("Failed to get patient IDs from appointment service for clinic {}: {}",
-                        clinicId, response.getMessage());
-                patientIds = new ArrayList<>();
-            }
-        } catch (Exception e) {
-            rethrowAppointmentSecurityFailure(e);
-            log.error("Error calling appointment service for clinic {}: {}", clinicId, e.getMessage());
-            patientIds = new ArrayList<>();
-        }
-        log.debug("Found {} patients with appointments in clinic {}", patientIds.size(), clinicId);
-
-        if (patientIds.isEmpty()) {
+        // Appointment-service failures propagate (the controller maps Feign
+        // statuses): an empty list would tell a receptionist the clinic has no
+        // patients when the lookup actually failed.
+        List<Long> patientIds = requireAppointmentData(clinicId, "clinic patient lookup",
+                () -> appointmentServiceClient.getClinicPatientIds(clinicId));
+        if (patientIds == null || patientIds.isEmpty()) {
             return new ArrayList<>();
         }
+        log.debug("Found {} patients with appointments in clinic {}", patientIds.size(), clinicId);
 
         // Get patient details from patient service
         List<PatientResponse> patients = new ArrayList<>();
         for (Long patientId : patientIds) {
             try {
-                PatientResponse patient = patientServiceClient.getPatientById(patientId);
+                ApiResponse<PatientResponse> response = patientServiceClient.getPatientById(patientId);
+                PatientResponse patient = response != null && response.isSuccess() ? response.getDataObject() : null;
+                if (patient == null || !patientId.equals(patient.getId())) {
+                    throw new IllegalStateException("Invalid patient service response for patient " + patientId);
+                }
                 patients.add(patient);
-            } catch (Exception e) {
-                log.warn("Failed to fetch patient details for id {}: {}", patientId, e.getMessage());
+            } catch (FeignException.NotFound e) {
+                // The appointment can exist without a corresponding patient record.
+                log.warn("Patient {} has appointments in clinic {} but no patient record", patientId, clinicId);
+            } catch (FeignException e) {
+                throw new IllegalStateException("Patient service request failed for patient " + patientId, e);
             }
         }
 
@@ -301,36 +298,17 @@ public class ClinicService {
     private PatientWithAppointmentResponse buildPatientWithAppointmentResponse(
             PatientResponse patient, Long clinicId, LocalDate currentDate, LocalTime currentTime) {
 
-        // Get last completed appointment from appointment service
-        LocalDate lastVisit = null;
-        try {
-            var lastResponse = appointmentServiceClient.getLastCompletedAppointment(
-                    patient.getId(), clinicId, currentDate);
-            if (lastResponse.isSuccess() && lastResponse.getDataObject() != null &&
-                !lastResponse.getDataObject().isEmpty()) {
-                lastVisit = lastResponse.getDataObject().get(0).getAppointmentDate();
-            }
-        } catch (Exception e) {
-            rethrowAppointmentSecurityFailure(e);
-            log.warn("Failed to get last appointment for patient {} in clinic {}: {}",
-                    patient.getId(), clinicId, e.getMessage());
-        }
+        // A failed lookup must not render as "no previous / no upcoming visit".
+        var last = requireAppointmentData(clinicId, "last appointment lookup",
+                () -> appointmentServiceClient.getLastCompletedAppointment(patient.getId(), clinicId, currentDate));
+        LocalDate lastVisit = last == null || last.isEmpty() ? null : last.get(0).getAppointmentDate();
 
-        // Get next upcoming appointment from appointment service
-        LocalDateTime nextAppointment = null;
-        try {
-            var upcomingResponse = appointmentServiceClient.getNextUpcomingAppointment(
-                    patient.getId(), clinicId, currentDate, currentTime);
-            if (upcomingResponse.isSuccess() && upcomingResponse.getDataObject() != null &&
-                !upcomingResponse.getDataObject().isEmpty()) {
-                var next = upcomingResponse.getDataObject().get(0);
-                nextAppointment = LocalDateTime.of(next.getAppointmentDate(), next.getStartTime());
-            }
-        } catch (Exception e) {
-            rethrowAppointmentSecurityFailure(e);
-            log.warn("Failed to get upcoming appointment for patient {} in clinic {}: {}",
-                    patient.getId(), clinicId, e.getMessage());
-        }
+        var upcoming = requireAppointmentData(clinicId, "next appointment lookup",
+                () -> appointmentServiceClient.getNextUpcomingAppointment(
+                        patient.getId(), clinicId, currentDate, currentTime));
+        LocalDateTime nextAppointment = upcoming == null || upcoming.isEmpty()
+                ? null
+                : LocalDateTime.of(upcoming.get(0).getAppointmentDate(), upcoming.get(0).getStartTime());
 
         return PatientWithAppointmentResponse.builder()
                 .id(patient.getId())
@@ -345,13 +323,21 @@ public class ClinicService {
                 .build();
     }
 
-    private void rethrowAppointmentSecurityFailure(Exception exception) {
-        if (exception instanceof FeignException feignException
-                && (feignException.status() == 401
-                || feignException.status() == 403
-                || feignException.status() == 503)) {
-            throw feignException;
+    private static <T> T requireAppointmentData(Long clinicId, String operation, Supplier<ApiResponse<T>> lookup) {
+        ApiResponse<T> response;
+        try {
+            response = lookup.get();
+        } catch (FeignException e) {
+            // Feign exception messages can contain the upstream response body.
+            log.error("Appointment service {} failed for clinic {} (status={}, error={})",
+                    operation, clinicId, e.status(), e.getClass().getSimpleName());
+            throw e;
         }
+        if (response == null || !response.isSuccess()) {
+            throw new IllegalStateException("Appointment service " + operation + " failed: "
+                    + (response == null ? "no response" : "unsuccessful response"));
+        }
+        return response.getDataObject();
     }
 
     private Comparator<PatientWithAppointmentResponse> createPatientComparator() {
