@@ -30,6 +30,7 @@ import press.mizhifei.dentist.appointment.dto.DentistAvailabilityRequest;
 import press.mizhifei.dentist.appointment.dto.DentistAvailabilityResponse;
 import press.mizhifei.dentist.appointment.exception.AppointmentNotFoundException;
 import press.mizhifei.dentist.appointment.exception.GlobalExceptionHandler;
+import press.mizhifei.dentist.appointment.exception.InvalidAppointmentRequestException;
 import press.mizhifei.dentist.appointment.security.AppointmentActor;
 import press.mizhifei.dentist.appointment.service.DentistAvailabilityService;
 import press.mizhifei.dentist.security.RedisAccessTokenJwtDecoder;
@@ -310,6 +311,35 @@ class DentistAvailabilityControllerSecurityTest {
         }
 
         verifyNoInteractions(availabilityService);
+    }
+
+    @Test
+    void createWithEndTimeBeforeStartTimeReturnsBadRequestEnvelope() throws Exception {
+        when(availabilityService.create(any(), any()))
+                .thenThrow(new InvalidAppointmentRequestException("End time must be after start time"));
+
+        mockMvc.perform(post("/appointment/availability")
+                        .with(dentistJwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "dentistId": 15,
+                                  "clinicId": 7,
+                                  "startTime": "12:00",
+                                  "endTime": "09:00",
+                                  "isRecurring": false,
+                                  "effectiveFrom": "2026-12-07"
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("End time must be after start time"));
+
+        verify(availabilityService).create(
+                eq(new DentistAvailabilityRequest(
+                        15L, 7L, null, LocalTime.of(12, 0), LocalTime.of(9, 0), false,
+                        LocalDate.of(2026, 12, 7), null)),
+                eq(new AppointmentActor(15L, Set.of("DENTIST"), 7L)));
     }
 
     @Test
