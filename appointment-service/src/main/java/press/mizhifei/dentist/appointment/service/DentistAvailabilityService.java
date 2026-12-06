@@ -28,7 +28,10 @@ import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Manages dentist availability windows (creation, listing, blocking, and deletion).
@@ -110,13 +113,17 @@ public class DentistAvailabilityService {
 
         verifyDentistMembershipForCreate(request.dentistId(), request.clinicId(), actor);
 
+        Map<LocalDate, ClinicClosureResponse> closuresByDate = fetchClosuresByDate(
+                request.clinicId(),
+                targetDates.getFirst(),
+                targetDates.getLast());
+
         appointmentRepository.acquireDentistScheduleLock(request.dentistId());
 
         List<DentistAvailability> toSave = new ArrayList<>();
         for (LocalDate date : targetDates) {
-            ClinicClosureResponse closure = ClinicServiceCalls.require(
-                    () -> clinicServiceClient.getClosure(request.clinicId(), date.toString()));
-            if (!closure.allows(request.startTime(), request.endTime())) {
+            ClinicClosureResponse closure = closuresByDate.get(date);
+            if (closure != null && !closure.allows(request.startTime(), request.endTime())) {
                 if (recurring) {
                     continue;
                 }
@@ -248,6 +255,19 @@ public class DentistAvailabilityService {
         if (!selfDentist && actor.isClinicAdministrator() && !isDentistInClinic(clinicId, dentistId)) {
             throw new AccessDeniedException("Dentist does not belong to clinic");
         }
+    }
+
+    private Map<LocalDate, ClinicClosureResponse> fetchClosuresByDate(
+            Long clinicId,
+            LocalDate from,
+            LocalDate to) {
+        List<ClinicClosureResponse> closures = ClinicServiceCalls.require(
+                () -> clinicServiceClient.getClosures(clinicId, from.toString(), to.toString()));
+        return closures.stream()
+                .collect(Collectors.toMap(
+                        ClinicClosureResponse::date,
+                        Function.identity(),
+                        (existing, replacement) -> existing));
     }
 
     private boolean isDentistInClinic(Long clinicId, Long dentistId) {
