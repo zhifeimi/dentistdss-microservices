@@ -9,6 +9,7 @@ import press.mizhifei.dentist.userprofile.model.Patient;
 import press.mizhifei.dentist.userprofile.repository.PatientRepository;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -34,10 +35,8 @@ public class PatientService {
     }
 
     @Transactional(readOnly = true)
-    public PatientResponse getPatientById(Long id) {
-        Patient patient = patientRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Patient not found with id: " + id));
-        return convertToDto(patient);
+    public Optional<PatientResponse> getPatientById(Long id) {
+        return patientRepository.findById(id).map(this::convertToDto);
     }
 
     @Transactional(readOnly = true)
