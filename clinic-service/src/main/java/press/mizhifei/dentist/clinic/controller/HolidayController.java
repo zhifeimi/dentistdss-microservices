@@ -40,8 +40,8 @@ import java.util.stream.LongStream;
 /**
  * Holidays and one-off closures for the dashboard's Holidays page. Only the
  * clinic's own admin (or the system admin) can read or change them; the
- * per-date {@code /closure} summary used to block bookings is open to any
- * signed-in user.
+ * {@code /closure} and {@code /closures} summaries used to block bookings and
+ * load schedule-range closures are open to any signed-in user.
  */
 @RestController
 @RequestMapping("/clinic/{clinicId}/holidays")
