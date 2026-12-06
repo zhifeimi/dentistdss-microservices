@@ -264,6 +264,7 @@ public class DentistAvailabilityService {
         List<ClinicClosureResponse> closures = ClinicServiceCalls.require(
                 () -> clinicServiceClient.getClosures(clinicId, from.toString(), to.toString()));
         return closures.stream()
+                .filter(closure -> closure != null && closure.date() != null)
                 .collect(Collectors.toMap(
                         ClinicClosureResponse::date,
                         Function.identity(),
