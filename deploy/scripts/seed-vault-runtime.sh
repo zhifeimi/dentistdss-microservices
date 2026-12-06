@@ -36,7 +36,7 @@ printf '\n'
 read -r -p "SMTP host: " MAIL_HOST
 read -r -p "SMTP port [587]: " MAIL_PORT
 MAIL_PORT="${MAIL_PORT:-587}"
-read -r -p "SMTP username: " MAIL_USERNAME
+read -r -p "SMTP username (also the From address; must be an email address): " MAIL_USERNAME
 read -r -s -p "SMTP password: " MAIL_PASSWORD
 printf '\n'
 read -r -p "OpenAI-compatible base URL (including /v1): " OPENAI_BASE_URL

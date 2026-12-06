@@ -71,6 +71,9 @@ OPENAI_API_KEY
 OPENAI_MODEL
 ```
 
+`MAIL_USERNAME` is also the outbound sender (`From`) address, so it must be an
+email address; `notification-service` fails to start otherwise.
+
 (DATA-02: the runtime record no longer carries `SPRING_DATA_MONGODB_URI` /
 `MONGODB_URI` — root-user URIs are retired; per-service Mongo URIs live in the
 `db-credentials/*` records below.)
