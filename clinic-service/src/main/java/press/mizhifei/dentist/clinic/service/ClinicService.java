@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -229,8 +230,8 @@ public class ClinicService {
         // Appointment-service failures propagate (the controller maps Feign
         // statuses): an empty list would tell a receptionist the clinic has no
         // patients when the lookup actually failed.
-        List<Long> patientIds = requireAppointmentData(
-                appointmentServiceClient.getClinicPatientIds(clinicId), "clinic patient lookup");
+        List<Long> patientIds = requireAppointmentData(clinicId, "clinic patient lookup",
+                () -> appointmentServiceClient.getClinicPatientIds(clinicId));
         if (patientIds == null || patientIds.isEmpty()) {
             return new ArrayList<>();
         }
@@ -240,9 +241,14 @@ public class ClinicService {
         List<PatientResponse> patients = new ArrayList<>();
         for (Long patientId : patientIds) {
             try {
-                patients.add(patientServiceClient.getPatientById(patientId));
+                ApiResponse<PatientResponse> response = patientServiceClient.getPatientById(patientId);
+                PatientResponse patient = response != null && response.isSuccess() ? response.getDataObject() : null;
+                if (patient == null || !patientId.equals(patient.getId())) {
+                    throw new IllegalStateException("Invalid patient service response for patient " + patientId);
+                }
+                patients.add(patient);
             } catch (FeignException.NotFound e) {
-                // Appointments can outlive a removed patient record; leave that patient out.
+                // The appointment can exist without a corresponding patient record.
                 log.warn("Patient {} has appointments in clinic {} but no patient record", patientId, clinicId);
             } catch (FeignException e) {
                 throw new IllegalStateException("Patient service request failed for patient " + patientId, e);
@@ -293,12 +299,13 @@ public class ClinicService {
             PatientResponse patient, Long clinicId, LocalDate currentDate, LocalTime currentTime) {
 
         // A failed lookup must not render as "no previous / no upcoming visit".
-        var last = requireAppointmentData(appointmentServiceClient.getLastCompletedAppointment(
-                patient.getId(), clinicId, currentDate), "last appointment lookup");
+        var last = requireAppointmentData(clinicId, "last appointment lookup",
+                () -> appointmentServiceClient.getLastCompletedAppointment(patient.getId(), clinicId, currentDate));
         LocalDate lastVisit = last == null || last.isEmpty() ? null : last.get(0).getAppointmentDate();
 
-        var upcoming = requireAppointmentData(appointmentServiceClient.getNextUpcomingAppointment(
-                patient.getId(), clinicId, currentDate, currentTime), "next appointment lookup");
+        var upcoming = requireAppointmentData(clinicId, "next appointment lookup",
+                () -> appointmentServiceClient.getNextUpcomingAppointment(
+                        patient.getId(), clinicId, currentDate, currentTime));
         LocalDateTime nextAppointment = upcoming == null || upcoming.isEmpty()
                 ? null
                 : LocalDateTime.of(upcoming.get(0).getAppointmentDate(), upcoming.get(0).getStartTime());
@@ -316,10 +323,19 @@ public class ClinicService {
                 .build();
     }
 
-    private static <T> T requireAppointmentData(ApiResponse<T> response, String operation) {
+    private static <T> T requireAppointmentData(Long clinicId, String operation, Supplier<ApiResponse<T>> lookup) {
+        ApiResponse<T> response;
+        try {
+            response = lookup.get();
+        } catch (FeignException e) {
+            // Feign exception messages can contain the upstream response body.
+            log.error("Appointment service {} failed for clinic {} (status={}, error={})",
+                    operation, clinicId, e.status(), e.getClass().getSimpleName());
+            throw e;
+        }
         if (response == null || !response.isSuccess()) {
             throw new IllegalStateException("Appointment service " + operation + " failed: "
-                    + (response == null ? "no response" : response.getMessage()));
+                    + (response == null ? "no response" : "unsuccessful response"));
         }
         return response.getDataObject();
     }

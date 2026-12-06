@@ -8,12 +8,14 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -34,8 +36,9 @@ import press.mizhifei.dentist.security.ServletBearerTokenFailureHandler;
 import press.mizhifei.dentist.security.ServletJwtResourceServerCustomizer;
 import press.mizhifei.dentist.userprofile.config.UserProfileSecurityConfig;
 import press.mizhifei.dentist.userprofile.dto.ApiResponse;
-import press.mizhifei.dentist.userprofile.dto.PatientResponse;
 import press.mizhifei.dentist.userprofile.dto.UserResponse;
+import press.mizhifei.dentist.userprofile.model.Patient;
+import press.mizhifei.dentist.userprofile.repository.PatientRepository;
 import press.mizhifei.dentist.userprofile.service.DentistService;
 import press.mizhifei.dentist.userprofile.service.PatientService;
 import press.mizhifei.dentist.userprofile.service.UserService;
@@ -45,8 +48,11 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -61,6 +67,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(SpringExtension.class)
@@ -84,7 +91,7 @@ class UserProfileSecurityTest {
     private UserService userService;
 
     @Autowired
-    private PatientService patientService;
+    private PatientRepository patientRepository;
 
     @Autowired
     private DentistService dentistService;
@@ -106,7 +113,7 @@ class UserProfileSecurityTest {
 
     @BeforeEach
     void setUp() {
-        reset(userService, patientService, dentistService);
+        reset(userService, patientRepository, dentistService);
         mockMvc = MockMvcBuilders.webAppContextSetup(applicationContext)
                 .apply(springSecurity())
                 .build();
@@ -130,7 +137,7 @@ class UserProfileSecurityTest {
         mockMvc.perform(get("/patient/list/all"))
                 .andExpect(status().isUnauthorized());
 
-        verifyNoInteractions(patientService);
+        verifyNoInteractions(patientRepository);
     }
 
     @Test
@@ -204,13 +211,13 @@ class UserProfileSecurityTest {
                         .content("{\"firstName\":\"Walk\",\"lastName\":\"In\"}"))
                 .andExpect(status().isForbidden());
 
-        verifyNoInteractions(patientService);
+        verifyNoInteractions(patientRepository);
     }
 
     @Test
     void receptionistRegistersPatients() throws Exception {
-        when(patientService.createPatient(any()))
-                .thenReturn(PatientResponse.builder().id(9L).build());
+        when(patientRepository.save(any(Patient.class)))
+                .thenReturn(Patient.builder().id(9L).build());
 
         mockMvc.perform(post("/patient/add")
                         .with(receptionistJwt(7L))
@@ -218,7 +225,7 @@ class UserProfileSecurityTest {
                         .content("{\"firstName\":\"Walk\",\"lastName\":\"In\"}"))
                 .andExpect(status().isOk());
 
-        verify(patientService).createPatient(any());
+        verify(patientRepository).save(any(Patient.class));
     }
 
     @Test
@@ -226,18 +233,37 @@ class UserProfileSecurityTest {
         mockMvc.perform(get("/patient/{id}", 9L).with(patientJwt(9L)))
                 .andExpect(status().isForbidden());
 
-        verifyNoInteractions(patientService);
+        verifyNoInteractions(patientRepository);
     }
 
     @Test
     void dentistReadsPatientRecords() throws Exception {
-        when(patientService.getPatientById(9L))
-                .thenReturn(PatientResponse.builder().id(9L).build());
+        when(patientRepository.findById(9L))
+                .thenReturn(Optional.of(Patient.builder().id(9L).build()));
 
         mockMvc.perform(get("/patient/{id}", 9L).with(dentistJwt(7L)))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.dataObject.id").value(9));
+    }
 
-        verify(patientService).getPatientById(9L);
+    @Test
+    void missingPatientRecordReturnsNotFound() throws Exception {
+        when(patientRepository.findById(9L)).thenReturn(Optional.empty());
+
+        mockMvc.perform(get("/patient/{id}", 9L).with(receptionistJwt(7L)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false));
+    }
+
+    @Test
+    void patientLookupDoesNotTreatDatabaseFailureAsMissing() {
+        var unavailable = new DataAccessResourceFailureException("Database unavailable");
+        when(patientRepository.findById(9L)).thenThrow(unavailable);
+
+        var failure = assertThrows(ServletException.class,
+                () -> mockMvc.perform(get("/patient/{id}", 9L).with(receptionistJwt(7L))));
+        assertSame(unavailable, failure.getCause());
     }
 
     // ---- ownership rules ----
@@ -551,8 +577,13 @@ class UserProfileSecurityTest {
         }
 
         @Bean
-        PatientService patientService() {
-            return mock(PatientService.class);
+        PatientRepository patientRepository() {
+            return mock(PatientRepository.class);
+        }
+
+        @Bean
+        PatientService patientService(PatientRepository patientRepository) {
+            return new PatientService(patientRepository);
         }
 
         @Bean

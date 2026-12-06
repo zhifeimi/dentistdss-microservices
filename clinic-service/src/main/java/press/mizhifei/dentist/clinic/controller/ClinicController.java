@@ -157,7 +157,6 @@ public class ClinicController {
                 return ResponseEntity.status(503)
                         .body(ApiResponse.error("Appointment service is temporarily unavailable"));
             }
-            log.error("Appointment service request failed for clinic {}", clinicId);
             return ResponseEntity.status(502)
                     .body(ApiResponse.error("Appointment service request failed"));
         } catch (Exception e) {
