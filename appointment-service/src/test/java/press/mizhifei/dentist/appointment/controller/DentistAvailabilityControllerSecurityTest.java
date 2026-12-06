@@ -3,6 +3,9 @@ package press.mizhifei.dentist.appointment.controller;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
@@ -17,6 +20,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.context.web.WebAppConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -34,8 +38,10 @@ import press.mizhifei.dentist.security.ServletJwtResourceServerCustomizer;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
@@ -254,6 +260,58 @@ class DentistAvailabilityControllerSecurityTest {
         verifyNoInteractions(availabilityService);
     }
 
+    @ParameterizedTest
+    @MethodSource("forbiddenWriteRequests")
+    void patientAndReceptionistCannotWrite(
+            MockHttpServletRequestBuilder requestBuilder,
+            RequestPostProcessor actorJwt) throws Exception {
+        mockMvc.perform(requestBuilder.with(actorJwt))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(availabilityService);
+    }
+
+    @Test
+    void createWithMissingTimesReturns400() throws Exception {
+        for (String body : List.of(
+                """
+                        {
+                          "dentistId": 15,
+                          "clinicId": 7,
+                          "isRecurring": false,
+                          "effectiveFrom": "2026-12-07"
+                        }
+                        """,
+                """
+                        {
+                          "dentistId": 15,
+                          "clinicId": 7,
+                          "startTime": "09:00",
+                          "isRecurring": false,
+                          "effectiveFrom": "2026-12-07"
+                        }
+                        """,
+                """
+                        {
+                          "dentistId": 15,
+                          "clinicId": 7,
+                          "endTime": "12:00",
+                          "isRecurring": false,
+                          "effectiveFrom": "2026-12-07"
+                        }
+                        """)) {
+            mockMvc.perform(post("/appointment/availability")
+                            .with(dentistJwt())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.success").value(false))
+                    .andExpect(jsonPath("$.message").value("Validation failed"));
+        }
+
+        verifyNoInteractions(availabilityService);
+    }
+
     @Test
     void missingQueryParamReturnsBadRequestEnvelope() throws Exception {
         mockMvc.perform(get("/appointment/availability/dentist/{dentistId}", 15L)
@@ -306,7 +364,40 @@ class DentistAvailabilityControllerSecurityTest {
                 .andExpect(jsonPath("$.message").value("Availability slot not found"));
     }
 
-    private RequestPostProcessor patientJwt() {
+    private static Stream<Arguments> forbiddenWriteRequests() {
+        List<RequestPostProcessor> forbiddenActors = List.of(patientJwt(), receptionistJwt());
+        List<Arguments> cases = new ArrayList<>();
+        for (RequestPostProcessor actorJwt : forbiddenActors) {
+            cases.add(Arguments.of(
+                    post("/appointment/availability")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "dentistId": 15,
+                                      "clinicId": 7,
+                                      "startTime": "09:00:00",
+                                      "endTime": "12:00:00",
+                                      "isRecurring": false,
+                                      "effectiveFrom": "2026-12-07"
+                                    }
+                                    """),
+                    actorJwt));
+            cases.add(Arguments.of(
+                    put("/appointment/availability/{id}/block", 12)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"reason\":\"Conference\"}"),
+                    actorJwt));
+            cases.add(Arguments.of(
+                    put("/appointment/availability/{id}/unblock", 12),
+                    actorJwt));
+            cases.add(Arguments.of(
+                    delete("/appointment/availability/{id}", 12),
+                    actorJwt));
+        }
+        return cases.stream();
+    }
+
+    private static RequestPostProcessor patientJwt() {
         return jwt()
                 .jwt(token -> token
                         .subject("42")
@@ -314,7 +405,7 @@ class DentistAvailabilityControllerSecurityTest {
                 .authorities(new SimpleGrantedAuthority("ROLE_PATIENT"));
     }
 
-    private RequestPostProcessor receptionistJwt() {
+    private static RequestPostProcessor receptionistJwt() {
         return jwt()
                 .jwt(token -> token
                         .subject("90")
@@ -323,7 +414,7 @@ class DentistAvailabilityControllerSecurityTest {
                 .authorities(new SimpleGrantedAuthority("ROLE_RECEPTIONIST"));
     }
 
-    private RequestPostProcessor dentistJwt() {
+    private static RequestPostProcessor dentistJwt() {
         return jwt()
                 .jwt(token -> token
                         .subject("15")

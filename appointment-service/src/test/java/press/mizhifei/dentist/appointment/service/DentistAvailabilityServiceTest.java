@@ -570,6 +570,49 @@ class DentistAvailabilityServiceTest {
     }
 
     @Test
+    void systemAdminCreatesBlocksAndDeletes() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        when(clinicServiceClient.getClinicDentists(3L))
+                .thenReturn(ApiResponse.success(List.of(new ClinicDentistResponse(7L))));
+
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L,
+                3L,
+                null,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                false,
+                date,
+                null);
+
+        List<DentistAvailabilityResponse> created = service.create(request, systemAdminActor());
+        assertEquals(1, created.size());
+        Integer slotId = created.getFirst().id();
+        assertEquals(1, slotId);
+
+        DentistAvailability slot = slotEntity(slotId, 7L, 3L, date);
+        when(availabilityRepository.findById(slotId)).thenReturn(Optional.of(slot));
+        when(appointmentRepository.findConflictingAppointments(
+                7L,
+                date,
+                LocalTime.of(9, 0),
+                LocalTime.of(12, 0),
+                List.of(
+                        AppointmentStatus.CANCELLED,
+                        AppointmentStatus.COMPLETED,
+                        AppointmentStatus.NO_SHOW)))
+                .thenReturn(List.of());
+
+        DentistAvailabilityResponse blocked = service.block(slotId, "Maintenance", systemAdminActor());
+        assertTrue(blocked.isBlocked());
+        assertEquals("Maintenance", blocked.blockReason());
+
+        service.delete(slotId, systemAdminActor());
+        verify(availabilityRepository).delete(slot);
+        verify(clinicServiceClient).getClinicDentists(3L);
+    }
+
+    @Test
     void receptionistCanListButNotCreate() {
         AppointmentActor receptionist = new AppointmentActor(90L, Set.of("RECEPTIONIST"), 3L);
         LocalDate start = LocalDate.of(2026, 12, 7);
@@ -637,6 +680,24 @@ class DentistAvailabilityServiceTest {
 
         assertEquals(1, listed.size());
         verify(availabilityRepository).findByDentistIdAndAvailableDateBetween(7L, start, end);
+    }
+
+    @Test
+    void clinicAdminListsOwnClinicSlots() {
+        LocalDate start = LocalDate.of(2026, 12, 7);
+        LocalDate end = LocalDate.of(2026, 12, 14);
+        DentistAvailability slot = slotEntity(10, 7L, 3L, LocalDate.of(2026, 12, 8));
+        when(availabilityRepository.findByDentistIdAndClinicIdAndAvailableDateBetween(7L, 3L, start, end))
+                .thenReturn(List.of(slot));
+
+        List<DentistAvailabilityResponse> listed = service.list(7L, start, end, clinicAdminActor(99L, 3L));
+
+        assertEquals(1, listed.size());
+        assertEquals(10, listed.getFirst().id());
+        assertEquals(3L, listed.getFirst().clinicId());
+        verify(availabilityRepository).findByDentistIdAndClinicIdAndAvailableDateBetween(7L, 3L, start, end);
+        verify(availabilityRepository, never()).findByDentistIdAndAvailableDateBetween(any(), any(), any());
+        verifyNoInteractions(clinicServiceClient);
     }
 
     @Test
@@ -868,6 +929,23 @@ class DentistAvailabilityServiceTest {
 
         service.delete(10, clinicAdminActor(99L, 3L));
         verify(availabilityRepository).delete(slot);
+        verifyNoInteractions(clinicServiceClient);
+    }
+
+    @Test
+    void clinicAdminUnblocksFormerDentistsSlot() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        DentistAvailability slot = slotEntity(10, 7L, 3L, date);
+        slot.setIsBlocked(true);
+        slot.setBlockReason("Dentist departed");
+        when(availabilityRepository.findById(10)).thenReturn(Optional.of(slot));
+
+        DentistAvailabilityResponse unblocked = service.unblock(10, clinicAdminActor(99L, 3L));
+
+        assertFalse(unblocked.isBlocked());
+        assertTrue(unblocked.isActive());
+        assertNull(unblocked.blockReason());
+        verify(availabilityRepository).save(slot);
         verifyNoInteractions(clinicServiceClient);
     }
 
