@@ -36,6 +36,8 @@
 #      env[].valueFrom.secretKeyRef.name must be provided by a rendered
 #      ExternalSecret of the same name. (The gated genai service-auth
 #      references are optional: true and therefore excluded.)
+#   6. Argo CD applies the appointment-service Deployment in a later sync wave
+#      than clinic-service, but does not wait on notification-service's SMTP health.
 #
 # Schema validation is performed first with kubeconform (strict mode),
 # skipping the ExternalSecrets Operator CRDs, which live outside the core
@@ -315,6 +317,30 @@ assert_secrets() {
     done <<<"${refs}"
 }
 
+deployment_wave() {
+    DEPLOYMENT_NAME="$2" yq '.[] | select(.kind == "Deployment" and .metadata.name == strenv(DEPLOYMENT_NAME))
+        | .metadata.annotations."argocd.argoproj.io/sync-wave" // "0"' "$1"
+}
+
+assert_rollout_order() {
+    local file="$1" docs="$2" clinic_wave appointment_wave notification_wave
+    local integer='^-?[0-9]+$'
+    clinic_wave="$(deployment_wave "${docs}" clinic-service)"
+    appointment_wave="$(deployment_wave "${docs}" appointment-service)"
+    notification_wave="$(deployment_wave "${docs}" notification-service)"
+    if ! [[ "${clinic_wave}" =~ ${integer} && "${appointment_wave}" =~ ${integer} \
+        && "${notification_wave}" =~ ${integer} ]]; then
+        fail "${file}: clinic, appointment and notification Deployments must have valid Argo CD sync waves"
+        return
+    fi
+    if [ "${appointment_wave}" -le "${clinic_wave}" ]; then
+        fail "${file}: appointment-service must roll out in a later Argo CD wave than clinic-service"
+    fi
+    if [ "${notification_wave}" -lt "${appointment_wave}" ]; then
+        fail "${file}: notification-service health must not gate the appointment-service rollout"
+    fi
+}
+
 main() {
     if [ "$#" -lt 1 ]; then
         echo "usage: $(basename "$0") <rendered-manifest.yaml> [...]" >&2
@@ -336,6 +362,7 @@ main() {
         assert_network_policies "${file}" "${DOCS_TMP}"
         assert_pod_security "${file}" "${DOCS_TMP}"
         assert_deployment_containers "${file}" "${DOCS_TMP}"
+        assert_rollout_order "${file}" "${DOCS_TMP}"
         assert_images "${file}" "${DOCS_TMP}"
         assert_secrets "${file}" "${DOCS_TMP}"
     done

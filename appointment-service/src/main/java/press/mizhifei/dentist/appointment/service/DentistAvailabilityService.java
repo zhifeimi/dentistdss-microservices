@@ -11,6 +11,7 @@ import press.mizhifei.dentist.appointment.client.ClinicServiceClient;
 import press.mizhifei.dentist.appointment.dto.DentistAvailabilityRequest;
 import press.mizhifei.dentist.appointment.dto.DentistAvailabilityResponse;
 import press.mizhifei.dentist.appointment.exception.AppointmentConflictException;
+import press.mizhifei.dentist.appointment.exception.AppointmentDependencyUnavailableException;
 import press.mizhifei.dentist.appointment.exception.AppointmentNotFoundException;
 import press.mizhifei.dentist.appointment.exception.InvalidAppointmentRequestException;
 import press.mizhifei.dentist.appointment.model.AppointmentStatus;
@@ -27,11 +28,10 @@ import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 /**
  * Manages dentist availability windows (creation, listing, blocking, and deletion).
@@ -113,12 +113,16 @@ public class DentistAvailabilityService {
 
         verifyDentistMembershipForCreate(request.dentistId(), request.clinicId(), actor);
 
-        Map<LocalDate, ClinicClosureResponse> closuresByDate = fetchClosuresByDate(
-                request.clinicId(),
-                targetDates.getFirst(),
-                targetDates.getLast());
+        LocalDate firstDate = targetDates.getFirst();
+        LocalDate lastDate = targetDates.getLast();
+        Map<LocalDate, ClinicClosureResponse> closuresByDate =
+                fetchClosuresByDate(request.clinicId(), firstDate, lastDate);
 
-        appointmentRepository.acquireDentistScheduleLock(request.dentistId());
+        if (!appointmentRepository.tryAcquireDentistScheduleLock(request.dentistId())) {
+            appointmentRepository.acquireDentistScheduleLock(request.dentistId());
+            // A holiday may have changed while another transaction held the lock.
+            closuresByDate = fetchClosuresByDate(request.clinicId(), firstDate, lastDate);
+        }
 
         List<DentistAvailability> toSave = new ArrayList<>();
         for (LocalDate date : targetDates) {
@@ -263,12 +267,20 @@ public class DentistAvailabilityService {
             LocalDate to) {
         List<ClinicClosureResponse> closures = ClinicServiceCalls.require(
                 () -> clinicServiceClient.getClosures(clinicId, from.toString(), to.toString()));
-        return closures.stream()
-                .filter(closure -> closure != null && closure.date() != null)
-                .collect(Collectors.toMap(
-                        ClinicClosureResponse::date,
-                        Function.identity(),
-                        (existing, replacement) -> existing));
+        Map<LocalDate, ClinicClosureResponse> byDate = new HashMap<>();
+        for (ClinicClosureResponse closure : closures) {
+            if (closure == null || closure.date() == null
+                    || closure.date().isBefore(from) || closure.date().isAfter(to)) {
+                throw new AppointmentDependencyUnavailableException();
+            }
+            boolean validHours = closure.closed()
+                    ? closure.openTime() == null && closure.closeTime() == null
+                    : closure.hasSpecialHours() && closure.openTime().isBefore(closure.closeTime());
+            if (!validHours || byDate.putIfAbsent(closure.date(), closure) != null) {
+                throw new AppointmentDependencyUnavailableException();
+            }
+        }
+        return byDate;
     }
 
     private boolean isDentistInClinic(Long clinicId, Long dentistId) {

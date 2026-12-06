@@ -15,6 +15,9 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import press.mizhifei.dentist.appointment.model.Appointment;
 import press.mizhifei.dentist.appointment.model.AppointmentStatus;
 import press.mizhifei.dentist.appointment.model.UrgencyLevel;
@@ -57,6 +60,23 @@ class JpaMappingDbTest {
 
     @Autowired
     private EntityManager entityManager;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @Test
+    void scheduleLockTryContendsWithExistingWriteLock() {
+        assertThat(appointments.acquireDentistScheduleLock(DENTIST_ID)).isEqualTo(1);
+        var concurrent = new TransactionTemplate(transactionManager);
+        concurrent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        concurrent.setTimeout(5);
+
+        Boolean acquired = concurrent.execute(status -> {
+            assertThat(appointments.tryAcquireDentistScheduleLock(DENTIST_ID + 1)).isTrue();
+            return appointments.tryAcquireDentistScheduleLock(DENTIST_ID);
+        });
+        assertThat(acquired).isFalse();
+    }
 
     @Test
     void slotQueriesExcludeNonBlockingStatuses() {

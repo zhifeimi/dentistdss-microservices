@@ -4,9 +4,9 @@
 
 **Goal:** Configured-only mail sender, one-call clinic closure lookup before the schedule lock, the missing availability tests, and a mocked Schedule e2e spec.
 
-**Architecture:** notification-service validates `app.email.from-email` at startup and uses it for every send. clinic-service adds a range variant of its existing closure endpoint, reusing `ClinicClosureResponse.of`. appointment-service fetches closures for a create request in one call before taking the dentist lock. The PWA gets one Playwright spec that mocks the availability API.
+**Architecture:** notification-service validates `spring.mail.username` at startup and uses it for every send. clinic-service adds a range variant of its existing closure endpoint, reusing `ClinicClosureResponse.of`. appointment-service fetches a range before attempting the dentist lock and refreshes it after a contended acquisition. The PWA gets one Playwright spec that mocks the availability API.
 
-**Tech Stack:** Java 21 / Spring Boot 4.1 (WebFlux in notification-service, MVC elsewhere), OpenFeign, JUnit 5 + Mockito; React 19 + Playwright under Deno.
+**Tech Stack:** Java 25 / Spring Boot 4.1 (WebFlux in notification-service, MVC elsewhere), OpenFeign, JUnit 5 + Mockito; React 19 + Playwright under Deno.
 
 **Spec:** `docs/superpowers/specs/2026-12-06-open-items-design.md`
 
@@ -33,16 +33,15 @@
 **Files:**
 - Create: `notification-service/src/main/java/press/mizhifei/dentist/notification/config/EmailProperties.java`
 - Modify: `notification-service/src/main/java/press/mizhifei/dentist/notification/service/EmailService.java` (lines 32-33, 86-90, 178, 232)
-- Modify: the `@SpringBootApplication` class or a config class to enable the properties (`@EnableConfigurationProperties(EmailProperties.class)` or `@ConfigurationPropertiesScan`)
-- Modify: test property sources for existing Spring test contexts that would otherwise fail to start (e.g. `NotificationJwtDecoderIntegrationTest`'s `@TestPropertySource`) — add `app.email.from-email=test-sender@example.test` only where needed
+- Modify: the `@SpringBootApplication` class to enable `EmailProperties`, remove the separate From property from the application YAMLs, and supply `MAIL_USERNAME=test-sender@example.test` in the existing web test contexts.
 - Test: `.../service/EmailServiceTest.java` (update), `.../config/EmailPropertiesValidationTest.java` (new, `ApplicationContextRunner`)
 
 **Interfaces:**
-- Produces: `@Validated @ConfigurationProperties("app.email") record EmailProperties(@NotBlank @Email String fromEmail)`; `EmailService` constructor-injects `EmailProperties` (replace the `@Value` field) and every `setFrom` uses `emailProperties.fromEmail()`.
+- Produces: `@ConfigurationProperties("spring.mail") record EmailProperties(String username)`, which validates the SMTP login using the mail address parser. `EmailService` constructor-injects it and every `setFrom` uses `emailProperties.username()`.
 
 - [ ] **Step 1: Write failing tests**
   - `EmailServiceTest`: `everySendPathUsesConfiguredSender` — call `sendEmail(to, s, b, false)`, `sendEmail(to, s, b, true)`, `sendVerificationCode`, `sendProcessingReminderEmail`, `sendSystemAdminApprovalEmail`, `sendNotificationEmail`; capture `SimpleMailMessage`/`MimeMessage` and assert From is `sender@clinic.test` each time.
-  - `EmailPropertiesValidationTest`: `blankSenderFailsStartup` (property `app.email.from-email=` → context has startup failure mentioning `from-email`/`fromEmail`); `invalidSenderFailsStartup` (`not-an-address`); `validSenderBinds`.
+  - `EmailPropertiesValidationTest`: blank, missing and malformed `spring.mail.username` values fail startup, including values the mail parser rejects; a legacy From override cannot change the sender.
   - Remove/replace tests asserting the `noreply@dentistdss.com` fallback.
 - [ ] **Step 2: Run** `./mvnw -pl notification-service -am -Dtest='EmailServiceTest,EmailPropertiesValidationTest' -Dsurefire.failIfNoSpecifiedTests=false test` — FAIL.
 - [ ] **Step 3: Implement**; `grep -rnE '@(gmail|dentistdss)\.com|noreply@' notification-service/src/main` must print nothing.
@@ -58,7 +57,7 @@
 **Interfaces:**
 - Produces: `GET /clinic/{clinicId}/holidays/closures?from&to` (ISO dates) → `ApiResponse<List<ClinicClosureResponse>>`; each element is `ClinicClosureResponse.of(holidays, date)` for dates where `closed()` or special hours apply; ascending; holidays loaded once via `holidayRepository.findByClinicIdOrderByHolidayDateAsc(clinicId)`. Invalid range → 400 `ApiResponse.error("Invalid date range")`.
 
-- [ ] **Step 1: Write failing tests** (same style as the existing `/closure` tests): `closuresReturnsOnlyAffectedDatesAscending` (full-day + special-hours holidays inside, normal days omitted); `closuresMatchesSingleDateClosureForRecurringHoliday`; `closuresEmptyWhenNoHolidays` (`[]`); `closuresRejectsReversedRange` and `closuresRejectsRangeOver366Days` (400); `closuresRequiresAuthentication` (401).
+- [ ] **Step 1: Write failing tests** (same style as the existing `/closure` tests): `closuresReturnsOnlyAffectedDatesAscending` (affected dates include both bounds; normal days omitted); `closuresMatchesSingleDateClosureForRecurringHoliday`; `closuresEmptyWhenNoHolidays`; 400 for missing, malformed, reversed and oversized ranges; 401 without authentication.
 - [ ] **Step 2: Run** `./mvnw -pl clinic-service -am -Dtest=HolidayControllerTest -Dsurefire.failIfNoSpecifiedTests=false test` — FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `./mvnw -pl clinic-service -am test` — PASS.
@@ -74,9 +73,9 @@
 **Interfaces:**
 - Consumes: Task 2 endpoint.
 - Produces: `@GetMapping("/{clinicId}/holidays/closures") ApiResponse<List<ClinicClosureResponse>> getClosures(@PathVariable("clinicId") Long clinicId, @RequestParam("from") String from, @RequestParam("to") String to);`
-- `create`: after validation and membership, call `getClosures(clinicId, first target date, last target date)` once via `ClinicServiceCalls.require(...)`, index by `date()`, **then** `acquireDentistScheduleLock`. A date absent from the map is open; a present one uses `closure.allows(...)` / `closure.violationMessage(date)` exactly as today. `getClosure` is no longer called by `create` (booking still uses it).
+- `create`: after validation and membership, fetch `getClosures(clinicId, first target date, last target date)` via `ClinicServiceCalls.require(...)`. Validate and index by `date()`, then call `tryAcquireDentistScheduleLock`. If contended, acquire the blocking lock and fetch a fresh range. Omitted dates have no holiday override. `getClosure` is still used by booking only.
 
-- [ ] **Step 1: Update/write tests**: replace per-date `getClosure` stubs in create tests with one `getClosures` stub; add `createFetchesClosuresOnceBeforeLock` (`InOrder`: `getClosures` then `acquireDentistScheduleLock`; `verify(clinicServiceClient, never()).getClosure(any(), any())`); `recurringCreateAppliesSpecialHoursFromRange` (special hours 09:00–12:00 on one date: request 13:00–15:00 skips it; request 09:00–11:00 creates it); `createTreatsDatesMissingFromRangeAsOpen` (empty list); `closureRangeOutageSurfacesAsDependencyUnavailable` (Feign throws → 503 exception, lock never acquired).
+- [ ] **Step 1: Update/write tests:** Confirm one range lookup before locking without contention, a refresh after waiting, valid empty responses, special hours, and 503 without writing on malformed responses or outages. Exercise the Feign path, query parameters, bearer relay, and decoder against a loopback HTTP server.
 - [ ] **Step 2: Run** `./mvnw -pl appointment-service -am -Dtest=DentistAvailabilityServiceTest -Dsurefire.failIfNoSpecifiedTests=false test` — FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `./mvnw -pl appointment-service -am test` — PASS.

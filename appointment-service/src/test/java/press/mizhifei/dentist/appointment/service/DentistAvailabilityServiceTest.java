@@ -31,10 +31,11 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
-import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
@@ -78,6 +79,7 @@ class DentistAvailabilityServiceTest {
                 clinicServiceClient,
                 FIXED_CLOCK);
 
+        when(appointmentRepository.tryAcquireDentistScheduleLock(any())).thenReturn(true);
         when(clinicServiceClient.getClosures(any(), any(), any()))
                 .thenReturn(ApiResponse.success(List.of()));
         when(availabilityRepository.findByDentistIdAndAvailableDate(any(), any()))
@@ -129,7 +131,7 @@ class DentistAvailabilityServiceTest {
 
         InOrder order = inOrder(clinicServiceClient, appointmentRepository, availabilityRepository);
         order.verify(clinicServiceClient).getClosures(3L, "2026-12-08", "2026-12-08");
-        order.verify(appointmentRepository).acquireDentistScheduleLock(7L);
+        order.verify(appointmentRepository).tryAcquireDentistScheduleLock(7L);
         order.verify(availabilityRepository).findByDentistIdAndAvailableDate(7L, LocalDate.of(2026, 12, 8));
         order.verify(availabilityRepository).saveAll(anyList());
         verify(clinicServiceClient, never()).getClosure(any(), any());
@@ -152,9 +154,10 @@ class DentistAvailabilityServiceTest {
         assertEquals(3, created.size());
         InOrder order = inOrder(clinicServiceClient, appointmentRepository, availabilityRepository);
         order.verify(clinicServiceClient).getClosures(3L, "2026-12-09", "2026-12-23");
-        order.verify(appointmentRepository).acquireDentistScheduleLock(7L);
+        order.verify(appointmentRepository).tryAcquireDentistScheduleLock(7L);
         order.verify(availabilityRepository).saveAll(anyList());
-        verify(clinicServiceClient).getClosures(3L, "2026-12-09", "2026-12-23");
+        verify(appointmentRepository, never()).acquireDentistScheduleLock(any());
+        verify(clinicServiceClient).getClosures(any(), any(), any());
         verify(clinicServiceClient, never()).getClosure(any(), any());
     }
 
@@ -231,34 +234,62 @@ class DentistAvailabilityServiceTest {
         assertTrue(created.stream().noneMatch(slot -> slot.date().equals(closedDate)));
     }
 
-    @Test
-    void closureRangeIgnoresNullEntries() {
-        LocalDate closedDate = LocalDate.of(2026, 12, 21);
-        when(clinicServiceClient.getClosures(3L, "2026-12-07", "2026-12-28"))
-                .thenReturn(ApiResponse.success(Arrays.asList(
-                        null,
-                        new ClinicClosureResponse(null, true, null, null, "Malformed"),
-                        new ClinicClosureResponse(closedDate, true, null, null, "Holiday"))));
-
+    @ParameterizedTest(name = "rejects {0}")
+    @MethodSource("malformedClosureRanges")
+    void malformedClosureRangeFailsBeforeTakingLock(String description, List<ClinicClosureResponse> rows) {
+        when(clinicServiceClient.getClosures(3L, "2026-12-07", "2026-12-14"))
+                .thenReturn(ApiResponse.success(rows));
         DentistAvailabilityRequest request = new DentistAvailabilityRequest(
-                7L,
-                3L,
-                1,
-                LocalTime.of(9, 0),
-                LocalTime.of(12, 0),
-                true,
-                LocalDate.of(2026, 12, 7),
-                LocalDate.of(2026, 12, 28));
+                7L, 3L, 1, LocalTime.of(9, 0), LocalTime.of(12, 0), true,
+                LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 14));
 
-        List<DentistAvailabilityResponse> created = service.create(request, dentistActor(7L, 3L));
+        assertThrows(AppointmentDependencyUnavailableException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+        verifyNoInteractions(appointmentRepository, availabilityRepository);
+    }
 
-        assertEquals(
-                List.of(
-                        LocalDate.of(2026, 12, 7),
-                        LocalDate.of(2026, 12, 14),
-                        LocalDate.of(2026, 12, 28)),
-                created.stream().map(DentistAvailabilityResponse::date).toList());
-        assertTrue(created.stream().noneMatch(slot -> slot.date().equals(closedDate)));
+    private static Stream<Arguments> malformedClosureRanges() {
+        LocalDate date = LocalDate.of(2026, 12, 14);
+        LocalTime open = LocalTime.of(9, 0);
+        LocalTime close = LocalTime.of(13, 0);
+        return Stream.of(
+                Arguments.of("null row", Collections.singletonList(null)),
+                Arguments.of("missing date", List.of(new ClinicClosureResponse(null, true, null, null, "Holiday"))),
+                Arguments.of("out-of-range date", List.of(new ClinicClosureResponse(date.plusDays(1), true, null, null, "Holiday"))),
+                Arguments.of("ordinary day", List.of(new ClinicClosureResponse(date, false, null, null, null))),
+                Arguments.of("missing closing time", List.of(new ClinicClosureResponse(date, false, open, null, "Holiday"))),
+                Arguments.of("reversed hours", List.of(new ClinicClosureResponse(date, false, close, open, "Holiday"))),
+                Arguments.of("closed day with hours", List.of(new ClinicClosureResponse(date, true, open, close, "Holiday"))),
+                Arguments.of("duplicate date", List.of(
+                        new ClinicClosureResponse(date, false, open, close, "Special hours"),
+                        new ClinicClosureResponse(date, true, null, null, "Holiday"))));
+    }
+
+    @Test
+    void createRefreshesClosuresAfterWaitingForScheduleLock() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        DentistAvailabilityRequest request = new DentistAvailabilityRequest(
+                7L, 3L, null, LocalTime.of(9, 0), LocalTime.of(12, 0), false, date, null);
+        var closureCommitted = new AtomicBoolean();
+        when(appointmentRepository.tryAcquireDentistScheduleLock(7L)).thenReturn(false);
+        when(appointmentRepository.acquireDentistScheduleLock(7L)).thenAnswer(call -> {
+            closureCommitted.set(true);
+            return 1;
+        });
+        when(clinicServiceClient.getClosures(3L, date.toString(), date.toString())).thenAnswer(call ->
+                ApiResponse.success(closureCommitted.get()
+                        ? List.of(new ClinicClosureResponse(date, true, null, null, "Holiday"))
+                        : List.of()));
+
+        var error = assertThrows(InvalidAppointmentRequestException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+        assertTrue(error.getMessage().contains("The clinic is closed"));
+        InOrder order = inOrder(clinicServiceClient, appointmentRepository);
+        order.verify(clinicServiceClient).getClosures(3L, date.toString(), date.toString());
+        order.verify(appointmentRepository).tryAcquireDentistScheduleLock(7L);
+        order.verify(appointmentRepository).acquireDentistScheduleLock(7L);
+        order.verify(clinicServiceClient).getClosures(3L, date.toString(), date.toString());
+        verifyNoInteractions(availabilityRepository);
     }
 
     @Test
@@ -538,7 +569,7 @@ class DentistAvailabilityServiceTest {
 
         verify(availabilityRepository, never()).saveAll(anyList());
         verify(clinicServiceClient, never()).getClosures(any(), any(), any());
-        verify(appointmentRepository, never()).acquireDentistScheduleLock(any());
+        verifyNoInteractions(appointmentRepository);
     }
 
     @Test
@@ -876,8 +907,7 @@ class DentistAvailabilityServiceTest {
                 AppointmentDependencyUnavailableException.class,
                 () -> service.create(request, dentistActor(7L, 3L)));
 
-        verify(appointmentRepository, never()).acquireDentistScheduleLock(any());
-        verify(availabilityRepository, never()).saveAll(anyList());
+        verifyNoInteractions(appointmentRepository, availabilityRepository);
     }
 
     @Test
@@ -903,8 +933,7 @@ class DentistAvailabilityServiceTest {
                 AppointmentDependencyUnavailableException.class,
                 () -> service.create(request, dentistActor(7L, 3L)));
 
-        verify(appointmentRepository, never()).acquireDentistScheduleLock(any());
-        verify(availabilityRepository, never()).saveAll(anyList());
+        verifyNoInteractions(appointmentRepository, availabilityRepository);
     }
 
     @Test

@@ -1,7 +1,8 @@
 package press.mizhifei.dentist.notification.config;
 
-import org.assertj.core.util.Throwables;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
@@ -12,61 +13,38 @@ class EmailPropertiesValidationTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(PropertiesConfig.class);
 
-    @Test
-    void blankSenderFailsStartup() {
-        runner.withPropertyValues("app.email.from-email=")
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   ", "not-an-address", "alerts@mx_local.test", "büro@example.test",
+            "Sender <sender@clinic.test>", "sender@clinic.test,other@clinic.test"})
+    void invalidSmtpUsernameFailsStartup(String username) {
+        runner.withPropertyValues("spring.mail.username=" + username)
                 .run(context -> {
                     assertThat(context).hasFailed();
-                    String trace = Throwables.getStackTrace(context.getStartupFailure());
-                    assertThat(trace).contains("fromEmail").contains("from-email");
+                    assertThat(context.getStartupFailure()).hasStackTraceContaining("spring.mail.username (MAIL_USERNAME)");
                 });
     }
 
     @Test
-    void missingSenderFailsStartup() {
+    void missingSmtpUsernameFailsStartup() {
         runner.run(context -> {
             assertThat(context).hasFailed();
-            String trace = Throwables.getStackTrace(context.getStartupFailure());
-            assertThat(trace).contains("fromEmail").contains("from-email");
+            assertThat(context.getStartupFailure()).hasStackTraceContaining("spring.mail.username (MAIL_USERNAME)");
         });
     }
 
     @Test
-    void whitespaceSenderFailsStartup() {
-        runner.withPropertyValues("app.email.from-email=   ")
-                .run(context -> {
-                    assertThat(context).hasFailed();
-                    String trace = Throwables.getStackTrace(context.getStartupFailure());
-                    assertThat(trace).contains("fromEmail").contains("from-email");
-                });
+    void unresolvedSmtpUsernameFailsStartup() {
+        runner.withPropertyValues("spring.mail.username=$" + "{DENTISTDSS_TEST_UNSET_SENDER}")
+                .run(context -> assertThat(context).hasFailed());
     }
 
     @Test
-    void unresolvedPlaceholderSenderFailsStartup() {
-        runner.withPropertyValues("app.email.from-email=$" + "{DENTISTDSS_TEST_UNSET_SENDER}")
-                .run(context -> {
-                    assertThat(context).hasFailed();
-                    String trace = Throwables.getStackTrace(context.getStartupFailure());
-                    assertThat(trace).containsAnyOf("DENTISTDSS_TEST_UNSET_SENDER", "fromEmail", "from-email");
-                });
-    }
-
-    @Test
-    void invalidSenderFailsStartup() {
-        runner.withPropertyValues("app.email.from-email=not-an-address")
-                .run(context -> {
-                    assertThat(context).hasFailed();
-                    String trace = Throwables.getStackTrace(context.getStartupFailure());
-                    assertThat(trace).contains("fromEmail").contains("from-email");
-                });
-    }
-
-    @Test
-    void validSenderBinds() {
-        runner.withPropertyValues("app.email.from-email=sender@clinic.test")
+    void validSenderComesFromSmtpUsernameEvenWithLegacyOverride() {
+        runner.withPropertyValues("spring.mail.username=sender@clinic.test",
+                        "app.email.from-email=wrong@clinic.test")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
-                    assertThat(context.getBean(EmailProperties.class).fromEmail())
+                    assertThat(context.getBean(EmailProperties.class).username())
                             .isEqualTo("sender@clinic.test");
                 });
     }

@@ -63,7 +63,7 @@ import static org.springframework.security.test.web.reactive.server.SecurityMock
         "springdoc.api-docs.enabled=false",
         "spring.cloud.config.enabled=false",
         "eureka.client.enabled=false",
-        "app.email.from-email=test-sender@example.test"
+        "MAIL_USERNAME=test-sender@example.test"
 })
 class NotificationControllerSecurityTest {
 

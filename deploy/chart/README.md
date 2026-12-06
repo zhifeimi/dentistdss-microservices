@@ -21,6 +21,12 @@ The `bootstrap` image tag is intentionally non-runnable. The release workflow
 creates the GitOps branches only after all commit-SHA images exist and replaces
 that tag before Argo CD can reconcile the application.
 
+Appointment-service rolls out in Argo CD sync wave 1, after clinic-service in
+wave 0 is healthy. Notification-service rolls out in wave 1 too, so SMTP health
+does not gate the appointment rollout. Deploy clinic-service first if syncing
+or upgrading selectively. If rolling back to a version without
+`/holidays/closures`, roll back its caller first.
+
 ## Vault records
 
 Create these KV v2 records:
@@ -71,8 +77,9 @@ OPENAI_API_KEY
 OPENAI_MODEL
 ```
 
-`MAIL_USERNAME` is also the outbound sender (`From`) address, so it must be an
-email address; `notification-service` fails to start otherwise.
+`MAIL_USERNAME` is also the outbound sender (`From`) address. Use a bare ASCII
+email address: SMTPUTF8 is not enabled, and `notification-service` rejects an
+invalid sender at startup.
 
 (DATA-02: the runtime record no longer carries `SPRING_DATA_MONGODB_URI` /
 `MONGODB_URI` — root-user URIs are retired; per-service Mongo URIs live in the

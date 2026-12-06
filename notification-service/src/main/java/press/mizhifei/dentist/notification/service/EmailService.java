@@ -64,7 +64,7 @@ public class EmailService {
         message.setTo(to);
         message.setSubject(subject);
         message.setText(body);
-        message.setFrom(emailProperties.fromEmail());
+        message.setFrom(emailProperties.username());
         
         mailSender.send(message);
     }
@@ -76,7 +76,7 @@ public class EmailService {
         helper.setTo(to);
         helper.setSubject(subject);
         helper.setText(body, true);
-        helper.setFrom(emailProperties.fromEmail());
+        helper.setFrom(emailProperties.username());
 
         mailSender.send(message);
     }
@@ -167,7 +167,7 @@ public class EmailService {
 
             helper.setSubject(subject);
             helper.setText(body, false);
-            helper.setFrom(emailProperties.fromEmail());
+            helper.setFrom(emailProperties.username());
 
             mailSender.send(message);
             log.info("Notification email sent to {} using template {}", to, templateName);
@@ -221,7 +221,7 @@ public class EmailService {
         MimeMessage message = mailSender.createMimeMessage();
         MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
 
-        helper.setFrom(emailProperties.fromEmail());
+        helper.setFrom(emailProperties.username());
         helper.setTo(to);
         helper.setSubject(subject);
         helper.setText(content, false);

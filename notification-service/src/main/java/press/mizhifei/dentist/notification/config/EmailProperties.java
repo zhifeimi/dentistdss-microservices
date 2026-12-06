@@ -1,20 +1,27 @@
 package press.mizhifei.dentist.notification.config;
 
-import jakarta.validation.constraints.Email;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.validation.annotation.Validated;
 
-/**
- * {@code app.email.*}: configured outbound mail sender address, validated at
- * startup so missing or malformed SMTP sender configuration fails fast.
- *
- * @param fromEmail outbound sender address bound from {@code MAIL_USERNAME}
- */
-@Validated
-@ConfigurationProperties("app.email")
-public record EmailProperties(
-        @NotBlank(message = "app.email.from-email (MAIL_USERNAME) must be configured")
-        @Email(message = "app.email.from-email (MAIL_USERNAME) must be a valid email address")
-        String fromEmail) {
+import java.nio.charset.StandardCharsets;
+
+/** The SMTP login is also the From address, and the deployment does not enable SMTPUTF8. */
+@ConfigurationProperties("spring.mail")
+public record EmailProperties(String username) {
+
+    public EmailProperties {
+        if (username == null || username.isBlank()) {
+            throw new IllegalArgumentException("spring.mail.username (MAIL_USERNAME) must be configured");
+        }
+        try {
+            InternetAddress address = new InternetAddress(username, true);
+            if (address.isGroup() || !username.equals(address.getAddress())
+                    || !StandardCharsets.US_ASCII.newEncoder().canEncode(username)) {
+                throw new AddressException("Expected a bare ASCII mailbox address");
+            }
+        } catch (AddressException e) {
+            throw new IllegalArgumentException("spring.mail.username (MAIL_USERNAME) must be a valid ASCII email address");
+        }
+    }
 }
