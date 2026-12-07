@@ -1,5 +1,6 @@
 package press.mizhifei.dentist.appointment.service;
 
+import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
@@ -11,6 +12,7 @@ import press.mizhifei.dentist.appointment.client.ClinicServiceClient;
 import press.mizhifei.dentist.appointment.dto.DentistAvailabilityRequest;
 import press.mizhifei.dentist.appointment.dto.DentistAvailabilityResponse;
 import press.mizhifei.dentist.appointment.exception.AppointmentConflictException;
+import press.mizhifei.dentist.appointment.exception.AppointmentDependencyUnavailableException;
 import press.mizhifei.dentist.appointment.exception.AppointmentNotFoundException;
 import press.mizhifei.dentist.appointment.exception.InvalidAppointmentRequestException;
 import press.mizhifei.dentist.appointment.model.AppointmentStatus;
@@ -18,6 +20,10 @@ import press.mizhifei.dentist.appointment.model.DentistAvailability;
 import press.mizhifei.dentist.appointment.repository.AppointmentRepository;
 import press.mizhifei.dentist.appointment.repository.DentistAvailabilityRepository;
 import press.mizhifei.dentist.appointment.security.AppointmentActor;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.BooleanNode;
 
 import java.time.Clock;
 import java.time.DayOfWeek;
@@ -27,7 +33,9 @@ import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -50,6 +58,7 @@ public class DentistAvailabilityService {
     private final AppointmentRepository appointmentRepository;
     private final ClinicServiceClient clinicServiceClient;
     private final Clock clock;
+    private final JsonMapper jsonMapper;
 
     @Transactional(readOnly = true)
     public List<DentistAvailabilityResponse> list(
@@ -111,12 +120,12 @@ public class DentistAvailabilityService {
         verifyDentistMembershipForCreate(request.dentistId(), request.clinicId(), actor);
 
         appointmentRepository.acquireDentistScheduleLock(request.dentistId());
+        Map<LocalDate, ClinicClosureResponse> closuresByDate = fetchClosuresByDate(request.clinicId(), targetDates);
 
         List<DentistAvailability> toSave = new ArrayList<>();
         for (LocalDate date : targetDates) {
-            ClinicClosureResponse closure = ClinicServiceCalls.require(
-                    () -> clinicServiceClient.getClosure(request.clinicId(), date.toString()));
-            if (!closure.allows(request.startTime(), request.endTime())) {
+            ClinicClosureResponse closure = closuresByDate.get(date);
+            if (closure != null && !closure.allows(request.startTime(), request.endTime())) {
                 if (recurring) {
                     continue;
                 }
@@ -248,6 +257,64 @@ public class DentistAvailabilityService {
         if (!selfDentist && actor.isClinicAdministrator() && !isDentistInClinic(clinicId, dentistId)) {
             throw new AccessDeniedException("Dentist does not belong to clinic");
         }
+    }
+
+    private Map<LocalDate, ClinicClosureResponse> fetchClosuresByDate(Long clinicId, List<LocalDate> dates) {
+        LocalDate from = dates.getFirst();
+        LocalDate to = dates.getLast();
+        List<ClinicClosureResponse> closures;
+        try {
+            closures = ClinicServiceCalls.require(
+                    () -> clinicServiceClient.getClosures(clinicId, from.toString(), to.toString()));
+        } catch (AppointmentDependencyUnavailableException failure) {
+            if (failure.getCause() instanceof FeignException http && isUnsupportedClosureRange(http)) {
+                return fetchDailyClosures(clinicId, dates);
+            }
+            throw failure;
+        }
+        Map<LocalDate, ClinicClosureResponse> byDate = new HashMap<>();
+        for (ClinicClosureResponse closure : closures) {
+            if (closure == null || closure.date() == null || closure.date().isBefore(from) || closure.date().isAfter(to)
+                    || !hasValidClosureHours(closure) || (!closure.closed() && !closure.hasSpecialHours())
+                    || byDate.putIfAbsent(closure.date(), closure) != null) {
+                throw new AppointmentDependencyUnavailableException();
+            }
+        }
+        return byDate;
+    }
+
+    private boolean isUnsupportedClosureRange(FeignException failure) {
+        if (failure.status() != 500) {
+            return failure.status() == 405;
+        }
+        // Older clinic MVC advice wrapped the method-not-allowed response in HTTP 500.
+        try {
+            JsonNode error = jsonMapper.readTree(failure.contentUTF8());
+            return error != null && BooleanNode.FALSE.equals(error.path("success"))
+                    && "An error occurred: Request method 'GET' is not supported"
+                            .equals(error.path("message").stringValue(null));
+        } catch (JacksonException ignored) {
+            return false;
+        }
+    }
+
+    private Map<LocalDate, ClinicClosureResponse> fetchDailyClosures(Long clinicId, List<LocalDate> dates) {
+        // ponytail: one request per scheduled date on legacy pods; remove when all rollback targets have /closures.
+        Map<LocalDate, ClinicClosureResponse> byDate = new HashMap<>();
+        for (LocalDate date : dates) {
+            ClinicClosureResponse closure = ClinicServiceCalls.require(
+                    () -> clinicServiceClient.getClosure(clinicId, date.toString()));
+            if (!date.equals(closure.date()) || !hasValidClosureHours(closure)) {
+                throw new AppointmentDependencyUnavailableException();
+            }
+            byDate.put(date, closure);
+        }
+        return byDate;
+    }
+
+    private static boolean hasValidClosureHours(ClinicClosureResponse closure) {
+        return (closure.openTime() == null && closure.closeTime() == null)
+                || (closure.hasSpecialHours() && closure.openTime().isBefore(closure.closeTime()));
     }
 
     private boolean isDentistInClinic(Long clinicId, Long dentistId) {

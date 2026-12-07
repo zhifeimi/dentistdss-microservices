@@ -21,6 +21,12 @@ The `bootstrap` image tag is intentionally non-runnable. The release workflow
 creates the GitOps branches only after all commit-SHA images exist and replaces
 that tag before Argo CD can reconcile the application.
 
+Availability creation works during upgrades and rollbacks to clinic versions
+that have `/holidays/closure` but not `/holidays/closures`. The new caller falls
+back to validated per-date responses only when the range route is unsupported,
+so clinic-service, appointment-service and notification-service do not need
+special Argo CD sync waves.
+
 ## Vault records
 
 Create these KV v2 records:
@@ -70,6 +76,10 @@ OPENAI_BASE_URL
 OPENAI_API_KEY
 OPENAI_MODEL
 ```
+
+`MAIL_USERNAME` is also the outbound sender (`From`) address. Use a bare ASCII
+email address: SMTPUTF8 is not enabled, and `notification-service` rejects an
+invalid sender at startup.
 
 (DATA-02: the runtime record no longer carries `SPRING_DATA_MONGODB_URI` /
 `MONGODB_URI` — root-user URIs are retired; per-service Mongo URIs live in the
