@@ -33,7 +33,7 @@ jobs:
           cache: maven
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@411bbbe57033eedfc1a82d68c01345aa96c737d7 # v4
+        uses: github/codeql-action/init@7bac640ac6f64ac363059485c29a32930e1abf66 # v4
         with:
           languages: java-kotlin
           build-mode: manual
