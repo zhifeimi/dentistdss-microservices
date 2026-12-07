@@ -2,7 +2,6 @@ package press.mizhifei.dentist.notification.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
@@ -11,6 +10,7 @@ import org.springframework.stereotype.Service;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import press.mizhifei.dentist.notification.client.UserProfileContactClient;
+import press.mizhifei.dentist.notification.config.EmailProperties;
 import press.mizhifei.dentist.notification.exception.EmailSendException;
 import java.util.Map;
 
@@ -28,21 +28,21 @@ public class EmailService {
 
     private final JavaMailSender mailSender;
     private final UserProfileContactClient userProfileContactClient;
-
-    @Value("${app.email.from-email:${spring.mail.username}}")
-    private String fromEmail;
+    private final EmailProperties emailProperties;
 
     public void sendEmail(Long userId, String subject, String body) {
+        String userEmail;
         try {
-            String userEmail = userProfileContactClient.getUserEmail(userId);
-            sendEmail(userEmail, subject, body, false);
+            userEmail = userProfileContactClient.getUserEmail(userId);
         } catch (Exception e) {
             log.error("Failed to fetch email for user {}: {}", userId, e.getMessage());
-            // Fallback for development/testing
-            String fallbackEmail = "user" + userId + "@example.com";
-            log.warn("Using fallback email {} for user {}", fallbackEmail, userId);
-            sendEmail(fallbackEmail, subject, body, false);
+            throw new EmailSendException("Could not look up email address for user " + userId, e);
         }
+        if (userEmail == null || userEmail.isBlank()) {
+            log.warn("No email address available for user {}", userId);
+            throw new EmailSendException("No email address for user " + userId);
+        }
+        sendEmail(userEmail, subject, body, false);
     }
     
     public void sendEmail(String to, String subject, String body, boolean isHtml) {
@@ -64,7 +64,7 @@ public class EmailService {
         message.setTo(to);
         message.setSubject(subject);
         message.setText(body);
-        message.setFrom("noreply@dentistdss.com");
+        message.setFrom(emailProperties.username());
         
         mailSender.send(message);
     }
@@ -76,7 +76,7 @@ public class EmailService {
         helper.setTo(to);
         helper.setSubject(subject);
         helper.setText(body, true);
-        helper.setFrom(fromEmail != null ? fromEmail : "noreply@dentistdss.com");
+        helper.setFrom(emailProperties.username());
 
         mailSender.send(message);
     }
@@ -167,7 +167,7 @@ public class EmailService {
 
             helper.setSubject(subject);
             helper.setText(body, false);
-            helper.setFrom(fromEmail != null ? fromEmail : "dentistdss@gmail.com");
+            helper.setFrom(emailProperties.username());
 
             mailSender.send(message);
             log.info("Notification email sent to {} using template {}", to, templateName);
@@ -221,7 +221,7 @@ public class EmailService {
         MimeMessage message = mailSender.createMimeMessage();
         MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
 
-        helper.setFrom(fromEmail != null ? fromEmail : "dentistdss@gmail.com");
+        helper.setFrom(emailProperties.username());
         helper.setTo(to);
         helper.setSubject(subject);
         helper.setText(content, false);

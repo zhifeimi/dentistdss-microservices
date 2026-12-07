@@ -3,6 +3,7 @@ package press.mizhifei.dentist.clinic.client;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import press.mizhifei.dentist.clinic.dto.ApiResponse;
 import press.mizhifei.dentist.clinic.dto.PatientResponse;
 
 /**
@@ -17,5 +18,5 @@ import press.mizhifei.dentist.clinic.dto.PatientResponse;
 public interface PatientServiceClient {
 
     @GetMapping("/{id}")
-    PatientResponse getPatientById(@PathVariable("id") Long patientId);
+    ApiResponse<PatientResponse> getPatientById(@PathVariable("id") Long patientId);
 }
