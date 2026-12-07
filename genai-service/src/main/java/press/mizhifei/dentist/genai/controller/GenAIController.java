@@ -22,8 +22,11 @@ import press.mizhifei.dentist.genai.service.TokenRateLimiter;
 import press.mizhifei.dentist.genai.service.UserContextService;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -32,6 +35,14 @@ import java.util.function.Supplier;
 @RequestMapping("/genai/chatbot")
 @RequiredArgsConstructor
 public class GenAIController {
+
+    /**
+     * Each SSE event carries one JSON chunk so clients never have to guess
+     * whether event data is a raw token (for example "{}" or text with '\r')
+     * or a structured chunk.
+     */
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final String DONE = "[DONE]";
 
     private final ChatService chatService;
     private final TokenRateLimiter tokenRateLimiter;
@@ -123,6 +134,20 @@ public class GenAIController {
     }
 
     private Flux<String> rateLimitAndStream(
+            UserContextService.UserContext userContext,
+            String prompt,
+            Supplier<Flux<String>> streamSupplier) {
+        return limitedStream(userContext, prompt, streamSupplier)
+                .map(GenAIController::toChunk)
+                .concatWith(Flux.just(DONE));
+    }
+
+    private static String toChunk(String content) {
+        return JSON.writeValueAsString(
+                Map.of("choices", List.of(Map.of("delta", Map.of("content", content)))));
+    }
+
+    private Flux<String> limitedStream(
             UserContextService.UserContext userContext,
             String prompt,
             Supplier<Flux<String>> streamSupplier) {

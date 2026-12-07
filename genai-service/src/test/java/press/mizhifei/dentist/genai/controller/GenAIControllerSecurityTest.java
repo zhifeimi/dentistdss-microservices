@@ -91,6 +91,7 @@ class GenAIControllerSecurityTest {
     private static final String SOURCE_FINGERPRINT = "a".repeat(64);
     private static final String ANONYMOUS_RATE_LIMIT_KEY =
             "source:" + SOURCE_FINGERPRINT;
+    private static final String DONE = "[DONE]";
 
     @Autowired
     private ApplicationContext applicationContext;
@@ -203,12 +204,14 @@ class GenAIControllerSecurityTest {
                         anonymousRequest(SESSION_ID, PROOF),
                         null))
                 .expectNextMatches(message -> message.contains("maximal inquiries"))
+                .expectNext(DONE)
                 .verifyComplete();
         StepVerifier.create(genAIController.help(
                         "second",
                         anonymousRequest(SECOND_SESSION_ID, SECOND_PROOF),
                         null))
                 .expectNextMatches(message -> message.contains("maximal inquiries"))
+                .expectNext(DONE)
                 .verifyComplete();
 
         verify(tokenRateLimiter, times(2)).tryConsume(
@@ -364,6 +367,7 @@ class GenAIControllerSecurityTest {
 
         StepVerifier.create(genAIController.help("help", request, null))
                 .expectNextMatches(message -> message.contains("maximal inquiries"))
+                .expectNext(DONE)
                 .verifyComplete();
 
         verify(tokenRateLimiter, never()).tryAcquireStream(anyString());
@@ -389,6 +393,7 @@ class GenAIControllerSecurityTest {
 
         StepVerifier.create(genAIController.help("help", request, null))
                 .expectNextMatches(message -> message.contains("maximum number of active"))
+                .expectNext(DONE)
                 .verifyComplete();
 
         verify(conversationPersistenceService, never()).openConversation(
@@ -432,7 +437,7 @@ class GenAIControllerSecurityTest {
         prepareAnonymousStream(Flux.just("answer"));
 
         StepVerifier.create(anonymousHelpStream())
-                .expectNext("answer")
+                .expectNext(chunk("answer"), DONE)
                 .verifyComplete();
 
         verify(conversationPersistenceService).appendAssistantMessage(
@@ -456,7 +461,7 @@ class GenAIControllerSecurityTest {
                 Flux.error(new IllegalStateException("provider failed"))));
 
         StepVerifier.create(anonymousHelpStream())
-                .expectNext("partial")
+                .expectNext(chunk("partial"))
                 .expectErrorMatches(error -> error instanceof IllegalStateException
                         && "provider failed".equals(error.getMessage()))
                 .verify();
@@ -493,7 +498,7 @@ class GenAIControllerSecurityTest {
                 .thenReturn(Mono.error(new IllegalStateException("interaction save failed")));
 
         StepVerifier.create(anonymousHelpStream())
-                .expectNext("answer")
+                .expectNext(chunk("answer"), DONE)
                 .verifyComplete();
     }
 
@@ -519,7 +524,7 @@ class GenAIControllerSecurityTest {
                 .thenReturn(Mono.error(new IllegalStateException("interaction save failed")));
 
         StepVerifier.create(anonymousHelpStream())
-                .expectNext("partial")
+                .expectNext(chunk("partial"))
                 .expectErrorSatisfies(error -> assertEquals(providerError, error))
                 .verify();
     }
@@ -531,7 +536,7 @@ class GenAIControllerSecurityTest {
                 Flux.never()));
 
         StepVerifier.create(anonymousHelpStream())
-                .expectNext("partial")
+                .expectNext(chunk("partial"))
                 .thenAwait(Duration.ofMillis(10))
                 .thenCancel()
                 .verify();
@@ -872,6 +877,46 @@ class GenAIControllerSecurityTest {
                 any(Instant.class));
         verify(chatService, never()).streamChatWithContext(
                 anyString(), anyString(), anyList(), any(), any());
+    }
+
+    @Test
+    void streamsEachTokenAsJsonChunkPreservingWhitespaceThenDone() {
+        prepareAnonymousStream(Flux.just("I", "\u2019m", " tooth", "ache", "\n\n- ", "48", "\"q\""));
+
+        String body = webTestClient.post()
+                .uri("/genai/chatbot/help")
+                .contentType(MediaType.TEXT_PLAIN)
+                .header("X-Session-ID", SESSION_ID)
+                .header("X-Gateway-Anonymous-Proof", PROOF)
+                .header(GenAIServiceJwtDecoder.HEADER_NAME, "Bearer service-token")
+                .bodyValue("help")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+
+        assertEquals(
+                "data: " + chunk("I") + "\n\n"
+                        + "data: " + chunk("\u2019m") + "\n\n"
+                        + "data: " + chunk(" tooth") + "\n\n"
+                        + "data: " + chunk("ache") + "\n\n"
+                        + "data: " + chunk("\\n\\n- ") + "\n\n"
+                        + "data: " + chunk("48") + "\n\n"
+                        + "data: " + chunk("\\\"q\\\"") + "\n\n"
+                        + "data: " + DONE + "\n\n",
+                body);
+        verify(conversationPersistenceService).appendAssistantMessage(
+                any(ConversationPersistenceService.OpenConversation.class),
+                any(UserContextService.UserContext.class),
+                eq("help"),
+                eq("I\u2019m toothache\n\n- 48\"q\""),
+                eq(InteractionStatus.COMPLETED));
+    }
+
+    /** Expected wire chunk; {@code jsonContent} must already be JSON-escaped. */
+    private static String chunk(String jsonContent) {
+        return "{\"choices\":[{\"delta\":{\"content\":\"" + jsonContent + "\"}}]}";
     }
 
     private void prepareAnonymousStream(Flux<String> providerStream) {
