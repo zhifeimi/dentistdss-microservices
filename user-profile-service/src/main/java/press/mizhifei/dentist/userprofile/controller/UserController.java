@@ -12,7 +12,6 @@ import press.mizhifei.dentist.security.AuthenticatedUser;
 import press.mizhifei.dentist.userprofile.dto.ApiResponse;
 import press.mizhifei.dentist.userprofile.dto.UserResponse;
 import press.mizhifei.dentist.userprofile.dto.UserUpdateRequest;
-import press.mizhifei.dentist.userprofile.model.User;
 import press.mizhifei.dentist.userprofile.service.UserService;
 import press.mizhifei.dentist.userprofile.service.UserService.UserDetailsResponse;
 
@@ -61,22 +60,35 @@ public class UserController {
         return ResponseEntity.ok(userService.getUserDetails(id));
     }
 
+    /**
+     * Clinic staff may look up only users of their own JWT clinic; the system
+     * admin may look up anyone. An out-of-scope user answers exactly like a
+     * missing one, so emails cannot be probed across clinics.
+     */
     @GetMapping("/email/{email}/details")
     @PreAuthorize("hasAnyRole('SYSTEM_ADMIN', 'CLINIC_ADMIN', 'RECEPTIONIST')")
-    public UserDetailsResponse getUserDetailsByEmail(@PathVariable String email) {
-        User user = userService.getUserByEmail(email);
-        return new UserDetailsResponse(
-                user.getId(),
-                user.getEmail(),
-                user.getFirstName(),
-                user.getLastName(),
-                user.getPhone(),
-                user.getAddress(),
-                user.getRoles().stream().map(Enum::name).collect(java.util.stream.Collectors.toSet()),
-                user.getClinicId(),
-                user.getClinicName(),
-                user.isEnabled()
-        );
+    public ResponseEntity<UserDetailsResponse> getUserDetailsByEmail(
+            @PathVariable String email,
+            Authentication authentication) {
+        if (!(authentication instanceof JwtAuthenticationToken jwtToken)) {
+            throw new AccessDeniedException("Authenticated principal is not a JWT");
+        }
+        AuthenticatedUser caller = AuthenticatedUser.from(jwtToken.getToken());
+        return userService.getUserByEmail(email)
+                .filter(user -> caller.hasRole("SYSTEM_ADMIN")
+                        || (caller.clinicId() != null && caller.clinicId().equals(user.getClinicId())))
+                .map(user -> ResponseEntity.ok(new UserDetailsResponse(
+                        user.getId(),
+                        user.getEmail(),
+                        user.getFirstName(),
+                        user.getLastName(),
+                        user.getPhone(),
+                        user.getAddress(),
+                        user.getRoles().stream().map(Enum::name).collect(java.util.stream.Collectors.toSet()),
+                        user.getClinicId(),
+                        user.getClinicName(),
+                        user.isEnabled())))
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     @PutMapping("/{userId}")
