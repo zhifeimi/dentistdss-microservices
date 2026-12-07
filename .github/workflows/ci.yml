@@ -88,15 +88,17 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
-      - name: Reject agent plans and private network addresses
+      - name: Reject files that must never be committed
         run: |
-          # Coding-agent plans/specs (superpowers, Codex, ...) and homelab LAN
-          # addresses must never land in this public repository.
-          if git ls-files | grep -E '(^|/)(docs/superpowers|\.superpowers|docs/plans|\.codex|\.agent)/|(^|/)[^/]*(PLANS?|[._-][Pp]lans?)\.md$'; then
-            echo "::error::agent plan files are tracked; keep plans outside the repository" >&2
+          # Mandatory: this public repository must never contain docs/,
+          # CONTEXT.md or ADRs, coding-agent plans/specs or local agent state,
+          # private keys/keystores/.env/kubeconfig files, or homelab LAN
+          # addresses.
+          if git ls-files | grep -E '(^|/)(docs|adr|\.superpowers|\.codex|\.agent|\.claude|\.delta|\.worktrees)/|(^|/)CONTEXT\.md$|(^|/)[^/]*(PLANS?|[._-][Pp]lans?)\.md$|\.(pem|key|jks|p12|pfx|keystore)$|(^|/)\.env$|(^|/)kubeconfig'; then
+            echo "::error::forbidden files are tracked; keep them outside Git" >&2
             exit 1
           fi
-          if git grep -n -I -P '(?<![\d.])(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?![\d./])' -- deploy docs '*.md'; then
+          if git grep -n -I -P '(?<![\d.])(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?![\d./])' -- deploy '*.md' '*.yml' '*.yaml' '*.sh' '*.properties' '*.env.example'; then
             echo "::error::private network addresses found; supply them through the private Argo CD values" >&2
             exit 1
           fi
