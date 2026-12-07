@@ -96,8 +96,6 @@ app:
     token-expiry-minutes: 43200 # 30 days in minutes
     code-expiry-minutes: 10 # 10 minutes in minutes
     base-url: ${BASE_URL:https://dentist.mizhifei.press}
-  email:
-    from-email: ${MAIL_USERNAME}
   security:
     service-auth:
       private-key: ${SERVICE_AUTH_PRIVATE_KEY:}

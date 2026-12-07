@@ -319,6 +319,157 @@ class HolidayControllerTest {
         verifyNoInteractions(holidayRepository);
     }
 
+    @Test
+    void closuresReturnsOnlyAffectedDatesAscending() throws Exception {
+        ClinicHoliday closed = holiday(1L, 7L, LocalDate.of(2026, 12, 26), false);
+        closed.setIsFullDayClosure(true);
+        closed.setName("Boxing Day");
+        ClinicHoliday eve = holiday(2L, 7L, LocalDate.of(2026, 12, 24), false);
+        ClinicHoliday outside = holiday(3L, 7L, LocalDate.of(2026, 12, 31), false);
+        when(holidayRepository.findByClinicIdOrderByHolidayDateAsc(7L)).thenReturn(List.of(eve, closed, outside));
+
+        mockMvc.perform(get("/clinic/{clinicId}/holidays/closures", 7)
+                        .param("from", "2026-12-24")
+                        .param("to", "2026-12-26")
+                        .with(patient()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dataObject.length()").value(2))
+                .andExpect(jsonPath("$.dataObject[0].date").value("2026-12-24"))
+                .andExpect(jsonPath("$.dataObject[0].closed").value(false))
+                .andExpect(jsonPath("$.dataObject[0].openTime").value("09:30"))
+                .andExpect(jsonPath("$.dataObject[0].closeTime").value("13:00"))
+                .andExpect(jsonPath("$.dataObject[0].reason").value("H2"))
+                .andExpect(jsonPath("$.dataObject[1].date").value("2026-12-26"))
+                .andExpect(jsonPath("$.dataObject[1].closed").value(true))
+                .andExpect(jsonPath("$.dataObject[1].openTime").doesNotExist())
+                .andExpect(jsonPath("$.dataObject[1].reason").value("Boxing Day"));
+
+        verify(holidayRepository).findByClinicIdOrderByHolidayDateAsc(7L);
+    }
+
+    @Test
+    void closuresMatchesSingleDateClosureForRecurringHoliday() throws Exception {
+        ClinicHoliday christmas = holiday(1L, 7L, LocalDate.of(2020, 12, 25), true);
+        christmas.setIsFullDayClosure(true);
+        christmas.setName("Christmas Day");
+        ClinicHoliday leapDay = holiday(2L, 7L, LocalDate.of(2024, 2, 29), true);
+        when(holidayRepository.findByClinicIdOrderByHolidayDateAsc(7L)).thenReturn(List.of(leapDay, christmas));
+
+        String singleClosureJson = mockMvc.perform(get("/clinic/{clinicId}/holidays/closure", 7)
+                        .param("date", "2026-12-25")
+                        .with(patient()))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        mockMvc.perform(get("/clinic/{clinicId}/holidays/closures", 7)
+                        .param("from", "2026-12-24")
+                        .param("to", "2026-12-26")
+                        .with(patient()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dataObject.length()").value(1))
+                .andExpect(jsonPath("$.dataObject[0].date").value("2026-12-25"))
+                .andExpect(jsonPath("$.dataObject[0].closed").value(true))
+                .andExpect(jsonPath("$.dataObject[0].reason").value("Christmas Day"))
+                .andExpect(result -> {
+                    var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+                    var singleNode = mapper.readTree(singleClosureJson).get("dataObject");
+                    var rangeNode = mapper.readTree(result.getResponse().getContentAsString()).get("dataObject").get(0);
+                    assertEquals(singleNode, rangeNode);
+                });
+
+        mockMvc.perform(get("/clinic/{clinicId}/holidays/closures", 7)
+                        .param("from", "2026-02-27")
+                        .param("to", "2026-03-01")
+                        .with(patient()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dataObject.length()").value(1))
+                .andExpect(jsonPath("$.dataObject[0].date").value("2026-02-28"))
+                .andExpect(jsonPath("$.dataObject[0].openTime").value("09:30"))
+                .andExpect(jsonPath("$.dataObject[0].closeTime").value("13:00"));
+    }
+
+    @Test
+    void closuresEmptyWhenNoHolidays() throws Exception {
+        when(holidayRepository.findByClinicIdOrderByHolidayDateAsc(7L)).thenReturn(List.of());
+
+        mockMvc.perform(get("/clinic/{clinicId}/holidays/closures", 7)
+                        .param("from", "2026-12-24")
+                        .param("to", "2026-12-26")
+                        .with(patient()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dataObject.length()").value(0));
+    }
+
+    @Test
+    void closuresRejectsMissingFromDate() throws Exception {
+        mockMvc.perform(get("/clinic/{clinicId}/holidays/closures", 7)
+                        .param("to", "2026-12-26")
+                        .with(patient()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Invalid request parameter"));
+        verifyNoInteractions(holidayRepository);
+    }
+
+    @Test
+    void closuresRejectsUnparseableToDate() throws Exception {
+        mockMvc.perform(get("/clinic/{clinicId}/holidays/closures", 7)
+                        .param("from", "2026-12-24")
+                        .param("to", "not-a-date")
+                        .with(patient()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Invalid request parameter"));
+        verifyNoInteractions(holidayRepository);
+    }
+
+    @Test
+    void closuresRejectsReversedRange() throws Exception {
+        mockMvc.perform(get("/clinic/{clinicId}/holidays/closures", 7)
+                        .param("from", "2026-12-26")
+                        .param("to", "2026-12-24")
+                        .with(patient()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Invalid date range"));
+        verifyNoInteractions(holidayRepository);
+    }
+
+    @Test
+    void closuresAllows366DayInclusiveRange() throws Exception {
+        when(holidayRepository.findByClinicIdOrderByHolidayDateAsc(7L)).thenReturn(List.of());
+
+        mockMvc.perform(get("/clinic/{clinicId}/holidays/closures", 7)
+                        .param("from", "2026-01-01")
+                        .param("to", "2027-01-01")
+                        .with(patient()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dataObject.length()").value(0));
+    }
+
+    @Test
+    void closuresRejectsRangeOver366Days() throws Exception {
+        mockMvc.perform(get("/clinic/{clinicId}/holidays/closures", 7)
+                        .param("from", "2026-01-01")
+                        .param("to", "2027-01-02")
+                        .with(patient()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Invalid date range"));
+        verifyNoInteractions(holidayRepository);
+    }
+
+    @Test
+    void closuresRequiresAuthentication() throws Exception {
+        mockMvc.perform(get("/clinic/{clinicId}/holidays/closures", 7)
+                        .param("from", "2026-12-24")
+                        .param("to", "2026-12-26"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(holidayRepository);
+    }
+
     private static RequestPostProcessor patient() {
         return jwt().jwt(t -> t.subject("42").claim("roles", List.of("PATIENT")))
                 .authorities(new SimpleGrantedAuthority("ROLE_PATIENT"));

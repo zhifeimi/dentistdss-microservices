@@ -26,6 +26,13 @@ public interface ClinicServiceClient {
             @PathVariable("clinicId") Long clinicId,
             @RequestParam("date") String date);
 
+    /** Closed or special-hours dates within [{@code from}, {@code to}] inclusive (ISO {@code yyyy-MM-dd}). */
+    @GetMapping("/{clinicId}/holidays/closures")
+    ApiResponse<List<ClinicClosureResponse>> getClosures(
+            @PathVariable("clinicId") Long clinicId,
+            @RequestParam("from") String from,
+            @RequestParam("to") String to);
+
     @GetMapping("/{clinicId}/dentists")
     ApiResponse<List<ClinicDentistResponse>> getClinicDentists(
             @PathVariable("clinicId") Long clinicId);

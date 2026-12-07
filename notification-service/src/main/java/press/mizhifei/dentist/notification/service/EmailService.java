@@ -2,7 +2,6 @@ package press.mizhifei.dentist.notification.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
@@ -11,6 +10,7 @@ import org.springframework.stereotype.Service;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import press.mizhifei.dentist.notification.client.UserProfileContactClient;
+import press.mizhifei.dentist.notification.config.EmailProperties;
 import press.mizhifei.dentist.notification.exception.EmailSendException;
 import java.util.Map;
 
@@ -21,9 +21,7 @@ public class EmailService {
 
     private final JavaMailSender mailSender;
     private final UserProfileContactClient userProfileContactClient;
-
-    @Value("${app.email.from-email:${spring.mail.username}}")
-    private String fromEmail;
+    private final EmailProperties emailProperties;
 
     public void sendEmail(Long userId, String subject, String body) {
         String userEmail;
@@ -59,7 +57,7 @@ public class EmailService {
         message.setTo(to);
         message.setSubject(subject);
         message.setText(body);
-        message.setFrom(resolveFromEmail());
+        message.setFrom(emailProperties.username());
         
         mailSender.send(message);
     }
@@ -71,15 +69,9 @@ public class EmailService {
         helper.setTo(to);
         helper.setSubject(subject);
         helper.setText(body, true);
-        helper.setFrom(resolveFromEmail());
+        helper.setFrom(emailProperties.username());
 
         mailSender.send(message);
-    }
-
-    private String resolveFromEmail() {
-        return fromEmail != null && !fromEmail.isBlank()
-                ? fromEmail
-                : "noreply@dentistdss.com";
     }
 
     // ===== Auth Service Email Methods =====
@@ -168,7 +160,7 @@ public class EmailService {
 
             helper.setSubject(subject);
             helper.setText(body, false);
-            helper.setFrom(fromEmail != null ? fromEmail : "dentistdss@gmail.com");
+            helper.setFrom(emailProperties.username());
 
             mailSender.send(message);
             log.info("Notification email sent to {} using template {}", to, templateName);
@@ -222,7 +214,7 @@ public class EmailService {
         MimeMessage message = mailSender.createMimeMessage();
         MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
 
-        helper.setFrom(fromEmail != null ? fromEmail : "dentistdss@gmail.com");
+        helper.setFrom(emailProperties.username());
         helper.setTo(to);
         helper.setSubject(subject);
         helper.setText(content, false);
