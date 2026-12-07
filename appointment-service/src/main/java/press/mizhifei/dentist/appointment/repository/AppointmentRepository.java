@@ -135,6 +135,8 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
     @Query("SELECT DISTINCT a.patientId FROM Appointment a WHERE a.clinicId = :clinicId")
     List<Long> findDistinctPatientIdsByClinicId(@Param("clinicId") Long clinicId);
 
+    boolean existsByClinicIdAndPatientId(Long clinicId, Long patientId);
+
     @Query(nativeQuery = true, value = "INSERT INTO appointments "
             + "(id, patient_id, dentist_id, clinic_id, service_id, appointment_date, start_time, end_time, "
             + "status, reason_for_visit, symptoms, urgency, ai_triage_notes, notes, created_by, created_at, updated_at) "

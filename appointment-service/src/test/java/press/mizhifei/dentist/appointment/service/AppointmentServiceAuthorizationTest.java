@@ -36,6 +36,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -838,6 +839,30 @@ class AppointmentServiceAuthorizationTest {
         assertTrue(service.getAvailableSlots(84L, 7L, closed, null, 30, patientActor()).isEmpty());
         // 30-minute slots every 15 minutes inside 09:00-10:00: 09:00, 09:15, 09:30.
         assertEquals(3, service.getAvailableSlots(84L, 7L, shortDay, null, 30, patientActor()).size());
+    }
+
+    @Test
+    void clinicPatientMembershipIsScopedToTheCallersClinic() {
+        AppointmentActor dentist = new AppointmentActor(84L, Set.of("DENTIST"), 7L);
+        when(appointmentRepository.existsByClinicIdAndPatientId(7L, 42L)).thenReturn(true);
+        when(appointmentRepository.existsByClinicIdAndPatientId(7L, 43L)).thenReturn(false);
+
+        assertTrue(service.clinicHasPatient(7L, 42L, dentist));
+        assertFalse(service.clinicHasPatient(7L, 43L, dentist));
+        assertThrows(AppointmentNotFoundException.class,
+                () -> service.clinicHasPatient(8L, 42L, dentist));
+        assertThrows(AccessDeniedException.class,
+                () -> service.clinicHasPatient(7L, 42L,
+                        new AppointmentActor(90L, Set.of("RECEPTIONIST"), null)));
+        verify(appointmentRepository, never()).existsByClinicIdAndPatientId(eq(8L), any());
+    }
+
+    @Test
+    void systemAdminChecksPatientMembershipInAnyClinic() {
+        when(appointmentRepository.existsByClinicIdAndPatientId(8L, 42L)).thenReturn(true);
+
+        assertTrue(service.clinicHasPatient(8L, 42L,
+                new AppointmentActor(1L, Set.of("SYSTEM_ADMIN"), null)));
     }
 
     private AppointmentRequest validRequest() {

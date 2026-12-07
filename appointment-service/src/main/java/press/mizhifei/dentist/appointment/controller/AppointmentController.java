@@ -207,4 +207,17 @@ public class AppointmentController {
                 AppointmentActor.from(jwt));
         return ResponseEntity.ok(ApiResponse.success(patientIds));
     }
+
+    @GetMapping("/clinic/{clinicId}/patients/{patientId}/exists")
+    @PreAuthorize("hasAnyRole('DENTIST', 'RECEPTIONIST', 'CLINIC_ADMIN', 'SYSTEM_ADMIN')")
+    public ResponseEntity<ApiResponse<Boolean>> clinicHasPatient(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long clinicId,
+            @PathVariable Long patientId) {
+        boolean exists = appointmentService.clinicHasPatient(
+                clinicId,
+                patientId,
+                AppointmentActor.from(jwt));
+        return ResponseEntity.ok(ApiResponse.success(exists));
+    }
 }
