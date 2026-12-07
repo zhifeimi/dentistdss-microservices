@@ -3,13 +3,6 @@ package press.mizhifei.dentist.clinic.client;
 import java.time.LocalDate;
 import java.time.LocalTime;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 public class AppointmentResponse {
     private Long id;
     private Long patientId;

@@ -18,14 +18,6 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- *//**
- * @author: Zhifei Mi
- * 
  * Global exception handler for the clinic service.
  * It handles validation exceptions and generic exceptions.
  * It returns a ApiResponse with the error message.

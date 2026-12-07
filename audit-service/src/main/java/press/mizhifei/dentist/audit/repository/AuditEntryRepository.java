@@ -7,13 +7,6 @@ import press.mizhifei.dentist.audit.model.AuditEntry;
 
 import java.util.List;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @Repository
 public interface AuditEntryRepository extends MongoRepository<AuditEntry, String> {
 

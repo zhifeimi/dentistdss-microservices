@@ -8,13 +8,6 @@ import press.mizhifei.dentist.appointment.dto.ApiResponse;
 
 import java.util.List;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @FeignClient(
         name = "clinic-service",
         path = "/clinic",

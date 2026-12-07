@@ -14,11 +14,6 @@ import java.util.Map;
  * notification-service's {@code NotificationRequest} contract (a
  * {@code @NotNull} numeric {@code userId}, a {@code @NotNull} {@code type}
  * from EMAIL/SMS/PUSH/IN_APP, and a {@code @NotBlank} {@code body}).
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
  */
 @FeignClient(
         name = "notification-service",

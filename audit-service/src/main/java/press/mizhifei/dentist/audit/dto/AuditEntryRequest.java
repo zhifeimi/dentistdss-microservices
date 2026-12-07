@@ -11,11 +11,6 @@ import java.util.Map;
  * caller-claimed context about who the audit event concerns — useful for
  * queries, but NOT independently verified by this service and never trusted
  * for authorization.
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
  */
 @Data
 @Builder

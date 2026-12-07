@@ -19,10 +19,6 @@ import java.lang.annotation.Target;
  * 
  * The annotation integrates with the existing JWT authentication system and validates user roles
  * before method execution using AOP.
- * 
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)

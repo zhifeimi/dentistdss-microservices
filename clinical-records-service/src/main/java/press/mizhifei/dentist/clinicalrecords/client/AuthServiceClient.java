@@ -6,11 +6,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 
 /**
  * Feign client for auth-service
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
  */
 @FeignClient(name = "auth-service", path = "/auth")
 public interface AuthServiceClient {

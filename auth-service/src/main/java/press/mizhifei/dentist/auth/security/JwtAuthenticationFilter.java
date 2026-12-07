@@ -17,13 +17,6 @@ import press.mizhifei.dentist.auth.service.SecurityStateService;
 
 import java.io.IOException;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @Slf4j
 @Component
 @RequiredArgsConstructor

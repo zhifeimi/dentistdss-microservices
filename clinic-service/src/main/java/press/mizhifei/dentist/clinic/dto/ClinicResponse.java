@@ -7,13 +7,6 @@ import lombok.NoArgsConstructor;
 
 import java.util.List;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @Data
 @Builder
 @AllArgsConstructor

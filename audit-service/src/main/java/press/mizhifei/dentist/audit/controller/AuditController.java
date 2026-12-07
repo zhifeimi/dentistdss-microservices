@@ -17,13 +17,6 @@ import press.mizhifei.dentist.audit.service.AuditService;
 
 import java.util.List;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @RestController
 @RequestMapping("/audit")
 @RequiredArgsConstructor

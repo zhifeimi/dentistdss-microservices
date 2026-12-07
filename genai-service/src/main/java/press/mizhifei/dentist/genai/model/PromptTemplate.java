@@ -13,10 +13,6 @@ import java.util.Map;
 
 /**
  * Dynamic prompt template for AI agents with role-based and clinic-specific customization
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
  */
 @Data
 @Builder

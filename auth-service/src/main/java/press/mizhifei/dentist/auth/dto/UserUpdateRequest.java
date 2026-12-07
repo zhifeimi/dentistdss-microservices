@@ -10,10 +10,6 @@ import java.time.LocalDate;
 /**
  * DTO for updating user profile information.
  * Excludes email, password, roles, and other sensitive fields.
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
  */
 @Data
 @AllArgsConstructor

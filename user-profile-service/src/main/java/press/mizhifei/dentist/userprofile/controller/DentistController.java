@@ -11,11 +11,6 @@ import java.util.List;
 
 /**
  * Controller for dentist-specific profile management
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
  */
 @RestController
 @RequestMapping("/dentist")

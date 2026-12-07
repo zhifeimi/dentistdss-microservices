@@ -9,13 +9,6 @@ import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import press.mizhifei.dentist.notification.config.EmailProperties;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @SpringBootApplication
 @EnableDiscoveryClient
 @EnableFeignClients

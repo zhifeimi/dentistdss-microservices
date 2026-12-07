@@ -26,10 +26,6 @@ import java.util.Set;
  * 
  * This aspect intercepts methods annotated with @RequireRoles and validates user roles
  * before method execution. It integrates with the existing JWT authentication system.
- * 
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
  */
 @Aspect
 @Component

@@ -1,12 +1,5 @@
 package press.mizhifei.dentist.clinicalrecords.client;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 public class ServiceResponse {
     private Integer id;
     private String name;

@@ -18,13 +18,6 @@ import press.mizhifei.dentist.userprofile.service.PatientService;
 
 import java.util.List;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @Slf4j
 @RestController
 @RequestMapping("/patient")

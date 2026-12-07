@@ -12,10 +12,6 @@ import java.util.Base64;
 
 /**
  * Provides RSA key pairs for JWT signing and verification
- * 
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
  */
 @Slf4j
 @Component

@@ -8,13 +8,6 @@ import org.springframework.context.annotation.EnableAspectJAutoProxy;
 import org.springframework.scheduling.annotation.EnableAsync;
 import press.mizhifei.dentist.security.ServletJwtSecurityAutoConfiguration;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 // auth-service ISSUES user JWTs; it never validates them as a resource
 // server and intentionally has no jwk-set-uri/jwt resource-server
 // configuration. The shared servlet JWT resource-server autoconfiguration

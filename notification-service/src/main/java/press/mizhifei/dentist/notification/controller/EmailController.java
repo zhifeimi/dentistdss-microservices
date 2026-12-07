@@ -20,11 +20,6 @@ import reactor.core.scheduler.Schedulers;
  * auth-service). Reactive method security requires Publisher return types,
  * so each handler wraps the blocking mail send on the bounded-elastic
  * scheduler — same pattern as {@link NotificationController}.
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
  */
 @Slf4j
 @RestController

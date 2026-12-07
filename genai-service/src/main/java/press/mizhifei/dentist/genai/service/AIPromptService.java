@@ -2,13 +2,6 @@ package press.mizhifei.dentist.genai.service;
 
 import org.springframework.stereotype.Service;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @Service
 public class AIPromptService {
     

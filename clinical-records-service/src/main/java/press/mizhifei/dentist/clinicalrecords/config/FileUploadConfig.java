@@ -3,13 +3,6 @@ package press.mizhifei.dentist.clinicalrecords.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @Configuration
 @ConfigurationProperties(prefix = "file.upload")
 public class FileUploadConfig {

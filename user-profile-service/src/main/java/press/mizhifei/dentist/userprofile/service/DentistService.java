@@ -13,11 +13,6 @@ import java.util.stream.Collectors;
 
 /**
  * Service for dentist-specific profile management
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
  */
 @Service
 @RequiredArgsConstructor

@@ -16,10 +16,6 @@ import java.util.Map;
 /**
  * Controller for exposing JSON Web Key (JWK) information
  * Following OAuth 2.0 standards for JWK exposure
- * 
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
  */
 @RestController
 @RequestMapping("/auth/oauth2")

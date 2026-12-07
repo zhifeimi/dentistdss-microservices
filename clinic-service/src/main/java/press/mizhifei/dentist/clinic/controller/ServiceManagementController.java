@@ -16,13 +16,6 @@ import press.mizhifei.dentist.security.AuthenticatedUser;
 import java.util.List;
 import java.util.Objects;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @RestController
 @RequestMapping("/clinic/service")
 @RequiredArgsConstructor

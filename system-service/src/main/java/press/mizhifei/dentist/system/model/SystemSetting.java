@@ -5,13 +5,6 @@ import lombok.*;
 
 import java.time.LocalDateTime;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @Data
 @Builder
 @NoArgsConstructor

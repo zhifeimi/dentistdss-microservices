@@ -8,13 +8,6 @@ import press.mizhifei.dentist.clinic.model.Service;
 
 import java.util.List;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @Repository
 public interface ServiceRepository extends JpaRepository<Service, Integer> {
     

@@ -20,10 +20,6 @@ import java.util.regex.Pattern;
 /**
  * Service for building user context from verified JWT claims and non-authentication
  * session metadata.
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
  */
 @Slf4j
 @Service

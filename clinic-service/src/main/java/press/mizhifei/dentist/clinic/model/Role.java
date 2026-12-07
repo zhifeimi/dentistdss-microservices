@@ -4,11 +4,6 @@ import java.util.Locale;
 
 /**
  * Role enum for clinic service
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
  */
 public enum Role {
     SYSTEM_ADMIN,

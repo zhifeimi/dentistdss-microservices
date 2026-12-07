@@ -7,13 +7,6 @@ import press.mizhifei.dentist.notification.model.NotificationType;
 
 import java.util.Optional;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @Repository
 public interface NotificationTemplateRepository extends JpaRepository<NotificationTemplate, Integer> {
     

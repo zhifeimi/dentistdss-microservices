@@ -11,11 +11,6 @@ import java.util.Set;
 
 /**
  * User response DTO for clinic service
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
  */
 @Data
 @Builder

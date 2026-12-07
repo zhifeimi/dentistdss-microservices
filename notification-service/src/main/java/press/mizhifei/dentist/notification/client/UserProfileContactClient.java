@@ -10,11 +10,6 @@ import org.springframework.web.bind.annotation.PathVariable;
  * (see {@link UserProfileContactFeignConfiguration}). The earlier client
  * pointed at auth-service, which exposes no {@code /user/{id}/email}
  * endpoint, so every lookup failed into the development fallback.
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
  */
 @FeignClient(
         name = "user-profile-service",

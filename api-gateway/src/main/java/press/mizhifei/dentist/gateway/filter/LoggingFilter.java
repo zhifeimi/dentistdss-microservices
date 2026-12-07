@@ -18,10 +18,6 @@ import java.time.format.DateTimeFormatter;
 /**
  * Global logging filter for the API Gateway
  * Logs all incoming requests and outgoing responses
- * 
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
  */
 @Component
 public class LoggingFilter implements GlobalFilter, Ordered {

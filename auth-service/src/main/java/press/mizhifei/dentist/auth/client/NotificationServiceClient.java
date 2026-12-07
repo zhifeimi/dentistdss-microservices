@@ -10,13 +10,6 @@ import press.mizhifei.dentist.auth.dto.ProcessingReminderEmailRequest;
 import press.mizhifei.dentist.auth.dto.SystemAdminApprovalEmailRequest;
 import press.mizhifei.dentist.auth.dto.VerificationEmailRequest;
 
-/**
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
- *
- */
 @FeignClient(name = "notification-service", path = "/notification/email",
         configuration = NotificationEmailFeignConfiguration.class)
 public interface NotificationServiceClient {

@@ -17,10 +17,6 @@ import java.util.regex.Pattern;
 /**
  * Service for intelligent prompt orchestration and management
  * Handles dynamic prompt selection, customization, and template processing
- *
- * @author zhifeimi
- * @email zm377@uowmail.edu.au
- * @github https://github.com/zm377
  */
 @Slf4j
 @Service
