@@ -1,0 +1,8 @@
+# Stand-ins for the private per-environment values that the Argo CD
+# Application supplies, so CI and local checks can render the chart.
+# Documentation-only addresses (RFC 5737, RFC 6761 .invalid): never deploy these.
+gateway:
+  loadBalancerIP: 192.0.2.10
+  addressPool: placeholder-pool
+externalSecrets:
+  vaultServer: https://vault.example.invalid:8200

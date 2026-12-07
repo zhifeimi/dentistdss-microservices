@@ -53,3 +53,16 @@ deploy/.env
 deploy/backups/
 deploy/secrets/*
 !deploy/secrets/.gitkeep
+
+# Coding-agent planning artifacts (superpowers, Codex, ...) never belong in
+# Git: keep plans/specs outside the repository. CI rejects them if force-added.
+docs/superpowers/
+.superpowers/
+docs/plans/
+.codex/
+.agent/
+*PLAN.md
+*PLANS.md
+*.plan.md
+*-plan.md
+*_plan.md

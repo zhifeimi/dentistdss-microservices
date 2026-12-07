@@ -28,9 +28,9 @@ for command in curl jq openssl awk; do
   fi
 done
 
-VAULT_ADDR="${VAULT_ADDR:-https://10.80.0.13:8200}"
-HOMENETWORK_ROOT="${HOMENETWORK_ROOT:-${HOME}/Downloads/Projects/homelab/homenetwork}"
-VAULT_CA_MANIFEST="${VAULT_CA_MANIFEST:-${HOMENETWORK_ROOT}/k8s/platform/external-secrets/vault-ca-configmap.yaml}"
+# Both come from the private homelab configuration; none are published here.
+VAULT_ADDR="${VAULT_ADDR:?Set VAULT_ADDR to the Vault URL}"
+VAULT_CA_MANIFEST="${VAULT_CA_MANIFEST:?Set VAULT_CA_MANIFEST to the vault-ca ConfigMap manifest}"
 
 if [[ ! -f "${VAULT_CA_MANIFEST}" ]]; then
   printf 'Vault CA manifest not found: %s\n' "${VAULT_CA_MANIFEST}" >&2

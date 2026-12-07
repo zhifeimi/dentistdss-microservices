@@ -1,12 +1,10 @@
 global:
   imageTag: bootstrap
 
-gateway:
-  loadBalancerIP: 10.80.20.204
-  addressPool: pve-prod-services
-
+# gateway.loadBalancerIP, gateway.addressPool and externalSecrets.vaultServer
+# are private per-environment values supplied by the Argo CD Application;
+# the chart refuses to render without them.
 externalSecrets:
-  vaultServer: https://10.80.0.13:8200
   runtimePath: apps/dentistdss/prod/runtime
   genaiServiceAuthPath: apps/dentistdss/prod/genai-service-auth
   serviceAuthPath: apps/dentistdss/prod/service-auth

@@ -7,12 +7,15 @@ single-host fallback.
 
 ## Platform contract
 
-- dev namespace: `dev-dentistdss`, gateway address `10.80.30.204`
-- prod namespace: `prod-dentistdss`, gateway address `10.80.20.204`
+- dev namespace: `dev-dentistdss`; prod namespace: `prod-dentistdss`
+- gateway address (`gateway.loadBalancerIP`), MetalLB pool
+  (`gateway.addressPool`) and Vault URL (`externalSecrets.vaultServer`) are
+  private per-environment values in the Argo CD Application's `valuesObject`;
+  the chart refuses to render without them
 - storage class: `local-path`
 - secret store: namespace `SecretStore/homelab-vault-dentistdss`
 - registry: `ghcr.io/zhifeimi`
-- production ingress: Cloudflare Tunnel to `http://10.80.20.204:8080`
+- production ingress: Cloudflare Tunnel to the gateway address on port 8080
 - backend pods are spread across RKE2 nodes by hostname
 - dev uses non-surging rollouts, a 768 MiB Java container limit, and a 50% heap cap
 - application logs go to stdout; `/tmp` remains RAM-backed for temporary files
@@ -220,6 +223,8 @@ done, by design):
 # 1. Generate per-service passwords and write the db-credentials/* records.
 #    Deliberately separate from the runtime seeder: JWT keys and root
 #    passwords are NOT rotated by adopting per-service credentials.
+#    VAULT_ADDR and VAULT_CA_MANIFEST (the vault-ca ConfigMap manifest) come
+#    from the private homelab configuration.
 ./deploy/scripts/seed-vault-db-credentials.sh dev   # or prod
 
 # 2. Apply the same passwords to the databases (idempotent; reads passwords
@@ -268,6 +273,8 @@ grants are provisioned once, on the final engines.
 Seed each runtime record interactively without printing credentials:
 
 ```bash
+# VAULT_ADDR and VAULT_CA_MANIFEST (the vault-ca ConfigMap manifest) come
+# from the private homelab configuration.
 ./deploy/scripts/seed-vault-runtime.sh dev
 ./deploy/scripts/seed-vault-runtime.sh prod
 ```
@@ -325,10 +332,11 @@ stored in the cluster.
 ## Validation
 
 ```bash
-helm lint deploy/chart -f deploy/chart/values-dev.yaml
+# ci/private-placeholders.yaml stands in for the private network values.
+helm lint deploy/chart -f deploy/chart/values-dev.yaml -f deploy/chart/ci/private-placeholders.yaml
 helm template dentistdss deploy/chart \
   --namespace dev-dentistdss \
-  -f deploy/chart/values-dev.yaml |
+  -f deploy/chart/values-dev.yaml -f deploy/chart/ci/private-placeholders.yaml |
   kubeconform -strict -ignore-missing-schemas -summary
 ```
 
