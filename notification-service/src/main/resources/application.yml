@@ -105,8 +105,6 @@ app:
     token-expiry-minutes: 43200 # 30 days in minutes
     code-expiry-minutes: 10 # 10 minutes in minutes
     base-url: ${BASE_URL:http://localhost:3000}
-  email:
-    from-email: ${MAIL_USERNAME}
   # Service credentials: notification-service is both a caller (its own key
   # signs user-profile contact reads) and a target (auth-service may send
   # email; appointment/clinical-records may create in-app notifications).
