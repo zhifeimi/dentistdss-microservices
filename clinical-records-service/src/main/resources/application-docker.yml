@@ -106,10 +106,6 @@ springdoc:
     title: Clinical Records Service API
     description: API for managing clinical records, treatment plans, service visits, and dental images
     version: 1.0.0
-    contact:
-      name: DentistDSS Development Team
-    license:
-      name: MIT License
 
 # =============================================================================
 # Logging Configuration

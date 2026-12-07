@@ -1,7 +1,9 @@
 #!/bin/bash
 
 # Docker environment startup script with environment auto-detection
-# Usage: ./start-docker.sh [--dev|--prod] [--parallel|--sequential] [--max-parallel=N] [--skip-build]
+# Local Docker environment (builds from source with docker-compose.yml).
+# Production runs from deploy/ (Helm chart, or deploy/compose.yml as fallback).
+# Usage: ./start-docker.sh [--parallel|--sequential] [--max-parallel=N] [--skip-build]
 
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -18,8 +20,6 @@ SKIP_BUILD=false
 detect_environment() {
   if [[ -n "$DOCKER_ENV" ]]; then
     echo "$DOCKER_ENV"
-  elif [[ "$(git branch --show-current 2>/dev/null)" == "main" ]] || [[ "$(git branch --show-current 2>/dev/null)" == "master" ]]; then
-    echo "prod"
   else
     echo "docker"
   fi
@@ -55,7 +55,7 @@ for arg in "$@"; do
         PROFILE="$arg"
       else
         echo -e "${RED}❌ Unknown argument: $arg${NC}"
-        echo "Usage: $0 [--dev|--prod] [--parallel|--sequential] [--max-parallel=N] [--skip-build]"
+        echo "Usage: $0 [--parallel|--sequential] [--max-parallel=N] [--skip-build]"
         exit 1
       fi
       ;;
@@ -66,7 +66,11 @@ done
 [[ -z "$PROFILE" ]] && PROFILE=$(detect_environment)
 
 # Validate profile
-[[ "$PROFILE" != "docker" && "$PROFILE" != "prod" ]] && {
+[[ "$PROFILE" == "prod" ]] && {
+  echo -e "${RED}❌ Production does not run from this script; see deploy/README.md${NC}"
+  exit 1
+}
+[[ "$PROFILE" != "docker" ]] && {
   echo -e "${RED}❌ Invalid profile: $PROFILE${NC}"
   exit 1
 }
@@ -86,7 +90,6 @@ fi
 
 # Set compose file and build args
 COMPOSE_FILE="docker-compose.yml"
-[[ "$PROFILE" == "prod" ]] && COMPOSE_FILE="docker-compose.prod.yml"
 
 COMPOSE_BUILD_ARGS=""
 [[ "$BUILD_MODE" == "parallel" ]] && COMPOSE_BUILD_ARGS="--parallel"
@@ -121,13 +124,8 @@ fi
 
 echo -e "${GREEN}✅ Environment started: $PROFILE${NC}"
 
-if [[ "$PROFILE" == "prod" ]]; then
-  echo -e "${YELLOW}🔒 Production mode - OpenAPI disabled${NC}"
-  echo -e "   Test: curl -k https://localhost:443/swagger-ui.html (should fail)"
-else
-  echo -e "${GREEN}🛠️ Development mode - OpenAPI enabled${NC}"
-  echo -e "   Docs: https://localhost:443/swagger-ui.html"
-fi
+echo -e "${GREEN}🛠️ Development mode - OpenAPI enabled${NC}"
+echo -e "   Docs: https://localhost:443/swagger-ui.html"
 
 echo -e "${BLUE}Tips: --parallel (default) | --skip-build | --max-parallel=N${NC}"
 echo ""

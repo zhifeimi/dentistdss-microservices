@@ -1,276 +1,131 @@
 # DentistDSS Microservices
 
-A microservices-based Dentist Decision Support System with centralized JWT authentication.
+[![Backend CI](https://github.com/zhifeimi/dentistdss-microservices/actions/workflows/ci.yml/badge.svg)](https://github.com/zhifeimi/dentistdss-microservices/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/zhifeimi/dentistdss-microservices/actions/workflows/codeql.yml/badge.svg)](https://github.com/zhifeimi/dentistdss-microservices/actions/workflows/codeql.yml)
 
-**Live Demo**: [https://dentist.mizhifei.press/](https://dentist.mizhifei.press/)
-**Repository**: [https://github.com/zm377/dentistdss-microservices](https://github.com/zm377/dentistdss-microservices)
+The backend for DentistDSS, a dental clinic decision-support system. It covers
+clinic and staff management, appointments, clinical records, notifications,
+audit logging and AI chat assistants. It is a set of Spring Boot and
+Spring Cloud services. The web client is
+[dentistdss-pwa](https://github.com/zhifeimi/dentistdss-pwa).
 
-## Architecture Overview
+## Architecture
 
-Centralized security architecture where API Gateway handles JWT validation while microservices focus on business logic.
-
-## Services (11 microservices + 2 databases)
-
-### Databases
-- **PostgreSQL (v17)**: Port 5432 - User accounts, clinic data, patient records
-- **MongoDB (v7.0)**: Port 27017 - AI conversations, audit logs
-
-### Infrastructure Services
-- **Config Server**: Port 8888 - Centralized configuration management
-- **Discovery Server (Eureka)**: Port 8761 - Service discovery and registration
-- **API Gateway**: Port 443/8080 - JWT validation, routing, HTTPS termination
-
-### Core Business Services
-- **Auth Service**: Port 8081 - JWT tokens, OAuth2, user management
-- **Clinic Service**: Port 8083 - Clinic operations, staff, appointments
-- **Patient Service**: Port 8085 - Patient profiles, medical history
-- **System Service**: Port 8086 - System configuration, user roles
-
-### Other Services
-- **Notification Service**: Port 8088 - Email and in-app notifications (SMS and push are not configured)
-- **GenAI Service**: Port 8084 - AI chatbots, self-hosted OpenAI-compatible integration
-- **Audit Service**: Port 8087 - Activity logging, compliance
-- **Admin Server**: Port 9090 - Service monitoring, health checks
-
-## Quick Start
-
-### Prerequisites
-- Docker and Docker Compose
-- JDK 25 (for local development)
-- Maven
-
-### Local Development
-```bash
-# Start all services locally
-./start-local.sh
-
-# Stop all services
-./stop-local.sh
-
-# Start only databases
-docker-compose up -d postgres mongo
+```text
+PWA -> API Gateway -> Eureka-discovered services -> PostgreSQL / MongoDB / Redis
 ```
 
-### Docker Deployment
-```bash
-# Start all services in Docker
-./start-docker.sh
+- `auth-service` issues RSA-signed JWTs.
+- The API Gateway validates each token and routes `/api/<service>/...` to the
+  services.
+- Each service validates the token again as an OAuth2 resource server, using
+  `security-common`.
+- Config Server provides configuration, and Eureka provides service discovery.
+- `db-migrations` owns the PostgreSQL schema (Flyway) and the per-service
+  database roles.
 
-# Stop services (preserves databases)
-./stop-docker.sh
-
-# Check service status
-./service-status.sh
-
-# Stop everything including databases
-docker-compose down -v
-```
-
-## Available Scripts
-
-| Script | Purpose |
-|--------|---------|
-| `start-local.sh` | Start all services locally |
-| `stop-local.sh` | Stop local services |
-| `start-docker.sh` | Start services in Docker |
-| `stop-docker.sh` | Stop Docker services |
-| `service-status.sh` | Check service status |
-| `test-gateway-security.sh` | Test API security |
-| `build-and-push.sh [version]` | Build and push images |
-| `deploy.sh [version]` | Deploy to production |
-
-## Security Testing
-
-```bash
-# Test API Gateway security
-./test-gateway-security.sh
-
-# Manual tests
-curl http://localhost:8080/api/clinic/list/all  # Public endpoint
-curl http://localhost:8080/api/clinic/1/patients  # Should return 401
-curl -H "Authorization: Bearer TOKEN" http://localhost:8080/api/clinic/1/patients
-```
-
-## Service Endpoints
-
-| Service | Port | URL |
-|---------|------|-----|
-| API Gateway | 443/8080 | https://api.mizhifei.press |
-| Config Server | 8888 | http://localhost:8888 |
-| Eureka | 8761 | http://localhost:8761 |
-| Auth Service | 8081 | http://localhost:8081 |
-| Clinic Service | 8083 | http://localhost:8083 |
-| GenAI Service | 8084 | http://localhost:8084 |
-| Patient Service | 8085 | http://localhost:8085 |
-| System Service | 8086 | http://localhost:8086 |
-| Audit Service | 8087 | http://localhost:8087 |
-| Notification Service | 8088 | http://localhost:8088 |
-| Admin Server | 9090 | http://localhost:9090 |
-| PostgreSQL | 5432 | localhost:5432 |
-| MongoDB | 27017 | localhost:27017 |
-
-## Security Architecture
-
-### Centralized JWT Authentication
-API Gateway handles all JWT validation and authorization. Business services receive user context via HTTP headers.
-
-**Flow**: Client → API Gateway → JWT Validation → Headers → Business Service
+| Module | Port | Responsibility |
+| --- | --- | --- |
+| `config-server` | 8888 | Spring Cloud Config |
+| `discovery-server` | 8761 | Eureka service registry |
+| `api-gateway` | 8080 | JWT validation, routing, rate limiting |
+| `auth-service` | 8081 | Sign-up, login, OAuth2, JWT issuing |
+| `clinic-service` | 8083 | Clinics, staff, public clinic directory |
+| `genai-service` | 8084 | AI chat assistants (OpenAI-compatible provider) |
+| `user-profile-service` | 8085 | User and patient profiles |
+| `system-service` | 8086 | System settings |
+| `audit-service` | 8087 | Tamper-evident audit log (MongoDB) |
+| `notification-service` | 8088 | Email and in-app notifications |
+| `appointment-service` | 8089 | Appointments and scheduling |
+| `clinical-records-service` | 8090 | Clinical notes, treatment plans, dental images |
+| `admin-server` | 9090 | Spring Boot Admin monitoring |
+| `security-common` | – | Shared JWT resource-server configuration |
+| `db-migrations` | – | Flyway migrations and database roles |
 
 ### Roles
-| Role | Access | Filtering |
-|------|--------|-----------|
-| SYSTEM_ADMIN | All endpoints | None |
-| CLINIC_ADMIN | Clinic-specific | Own clinic |
-| RECEPTIONIST | Clinic-specific | Own clinic |
-| DENTIST | Clinical data | Clinic-based |
-| PATIENT | Own records | Own data |
 
-### Public Endpoints (No Auth Required)
-- Auth: `/api/auth/login`, `/api/auth/signup`, `/oauth2/*`
-- Clinic: `/api/clinic/list/all`, `/api/clinic/search`
-- Public clinic directory: `GET /api/public/clinics`, `GET /api/public/clinics/{slug}` (see below)
-- AI Chatbots: `/api/genai/chatbot/*`
-- Health: `/actuator/health`
+| Role | Access |
+| --- | --- |
+| `SYSTEM_ADMIN` | Every clinic |
+| `CLINIC_ADMIN`, `RECEPTIONIST`, `DENTIST` | Their own clinic only |
+| `PATIENT` | Their own records |
 
-### Public Clinic Directory (SEO)
-The frontend build prerenders the `/dentists/{state}/{suburb}/{slug}` clinic
-and suburb pages from two read-only, unauthenticated endpoints served by
-clinic-service:
+### Public clinic directory
 
-- `GET /api/public/clinics` returns every listed clinic (`{ generatedAt, clinics }`).
-- `GET /api/public/clinics/{slug}` returns one clinic. A retired slug answers
-  `301` with `Location: /api/public/clinics/{currentSlug}`. An unknown or
-  unlisted clinic answers `404`.
+The frontend build prerenders clinic and suburb pages from two read-only,
+unauthenticated clinic-service endpoints:
 
-Only clinics that are approved, active and opted in (`listedPublicly`) appear,
-and only public fields are returned (no staff, patients, email or internal
-IDs). Responses carry `Cache-Control: public, max-age=300` and a weak `ETag`,
-and the gateway rate-limits them per client IP (`PUBLIC_API_RATE_LIMIT_*`).
-Clinics opt in at registration (`listedPublicly` in the clinic-admin sign-up)
-or later in clinic settings (`PUT /api/clinic/{id}`, which also takes
-`description`, `website`, `latitude`/`longitude` and `operatingHours`).
+- `GET /api/public/clinics` returns every listed clinic
+  (`{ generatedAt, clinics }`).
+- `GET /api/public/clinics/{slug}` returns one clinic.
+  - A retired slug answers `301` to the current one.
+  - An unknown or unlisted clinic answers `404`.
 
-clinic-service assigns slugs to newly approved clinics and calls the
-frontend's Vercel Deploy Hook (`VERCEL_DEPLOY_HOOK_URL`, a secret) at most once
-an hour whenever the public data changes. Without the variable, the rebuild
-trigger stays off.
+The directory only includes clinics that are approved, active and opted in
+(`listedPublicly`). It returns only public fields. Responses are cacheable
+for five minutes, and the gateway rate-limits them per client IP
+(`PUBLIC_API_RATE_LIMIT_*`).
 
-### User Context Headers
-```http
-X-User-ID: 12345
-X-User-Email: user@example.com
-X-User-Roles: CLINIC_ADMIN,DENTIST
-X-Clinic-ID: 67890
-```
+## Getting started
 
-## Development
+You need JDK 25 and Docker.
 
-### Adding Protected Endpoints
-1. Update `JwtAuthenticationFilter.java` in API Gateway
-2. Use `UserContextUtil` in service controllers:
-
-```java
-@GetMapping("/my-endpoint")
-public ResponseEntity<?> myEndpoint(HttpServletRequest request) {
-    String userId = UserContextUtil.getUserId(request);
-    List<String> roles = UserContextUtil.getUserRoles(request);
-    // Business logic
-}
-```
-
-### Running Individual Services
 ```bash
-# Local development
-cd <service-name>
-../mvnw spring-boot:run
-
-# Docker development
-docker-compose up --build -d <service-name>
+./start-database-docker.sh   # PostgreSQL and MongoDB in Docker
+./start-local.sh             # build (tests skipped) and start every service
+./stop-local.sh
 ```
 
-### Environment Variables
+To run one service, start Config Server, Eureka and the databases it uses
+first:
+
 ```bash
-GOOGLE_CLIENT_ID=your_google_client_id
-GOOGLE_CLIENT_SECRET=your_google_client_secret
+cd auth-service && ../mvnw spring-boot:run
+```
+
+To run the whole stack in Docker, built from source, use `./start-docker.sh`,
+`./stop-docker.sh` and `./service-status.sh`.
+
+### AI provider
+
+`genai-service` calls one OpenAI-compatible Chat Completions endpoint:
+
+```bash
 OPENAI_BASE_URL=https://genai.example.invalid/v1
-OPENAI_API_KEY=your_openai_compatible_api_key
-OPENAI_MODEL=your_openai_compatible_model
+OPENAI_API_KEY=your_api_key
+OPENAI_MODEL=your_model
 ```
 
-## Production Deployment
+## Build and test
 
 ```bash
-# Build and push images
-./build-and-push.sh [version]
-
-# Deploy to production
-./deploy.sh [version]
+./mvnw --batch-mode verify -Pprod                # what CI runs
+./mvnw -pl api-gateway -am test                  # one module
+./mvnw -pl api-gateway -Dtest=SomeTest test      # one test class
 ```
 
-Images published to Docker Hub: `zm377/dentistdss-microservices:<service>-<tag>`
+Database-backed tests need PostgreSQL and MongoDB. CI provides both.
 
-## Recent Updates
+## Deployment
 
-### OAuth Service Consolidation
-- Merged OAuth-Service into Auth-Service (reduced from 2 to 1 authentication service)
-- Improved performance with direct method calls instead of HTTP requests
-- Simplified deployment and maintenance
+Production runs on Kubernetes from the Helm chart in
+[`deploy/chart`](deploy/chart/README.md), delivered by Argo CD. The release
+workflow publishes images to GHCR and signs them. [`deploy/`](deploy/README.md)
+also contains a Docker Compose fallback. Environment-specific addresses and
+secrets are supplied privately and never committed.
 
-### Architecture Benefits
-- **Centralized Security**: All JWT validation in API Gateway
-- **Clean Separation**: Business services focus on domain logic
-- **Better Performance**: Reduced JWT parsing overhead
-- **Easy Maintenance**: Security updates only in API Gateway
+## Security
 
-## Enhanced Features
+Report vulnerabilities privately as described in
+[SECURITY.md](.github/SECURITY.md). Do not open public issues for them.
 
-### 1. Anonymous User Tracking
-- Secure session management across microservices
-- Identity stitching when users authenticate
-- Unified session identifier for anonymous and authenticated users
+## Contributing
 
-### 2. Prompt Orchestration
-- Dynamic prompt templates with MongoDB storage
-- Role-based and clinic-specific customization
-- Template variable substitution
+See [CONTRIBUTING.md](.github/CONTRIBUTING.md) and the
+[Code of Conduct](.github/CODE_OF_CONDUCT.md).
 
-### 3. OpenAI-Compatible AI Provider
-- One self-hosted OpenAI-compatible Chat Completions endpoint
-- Streaming responses through the existing SSE API
-- Configuration-driven model, temperature, and token limits
+## License
 
-## Configuration
-
-### AI Provider Configuration
-```bash
-# Required: one self-hosted OpenAI-compatible Chat Completions endpoint
-OPENAI_BASE_URL=https://genai.example.invalid/v1
-OPENAI_API_KEY=your_openai_compatible_api_key
-OPENAI_MODEL=your_openai_compatible_model
-
-# Optional
-OPENAI_ENABLED=true
-OPENAI_REASONING_EFFORT=max
-OPENAI_TEMPERATURE=1.0
-OPENAI_MAX_TOKENS=32768
-```
-
-## Testing
-
-```bash
-# Run tests
-./mvnw test -pl api-gateway,genai-service
-
-# Test API endpoints
-curl -X POST http://localhost:8080/api/genai/chatbot/help \
-  -H "Content-Type: application/json" \
-  -d '"What are your clinic hours?"'
-```
-
-## Documentation
-
-For detailed information:
-- **[ARCHITECTURE_GUIDE.md](ARCHITECTURE_GUIDE.md)** - Comprehensive architecture guide
-- **[OAUTH_CONSOLIDATION_SUMMARY.md](OAUTH_CONSOLIDATION_SUMMARY.md)** - OAuth consolidation details
-- **[VERIFICATION_CHECKLIST.md](VERIFICATION_CHECKLIST.md)** - Testing and verification guide
-
+This project is not open-source licensed. No license is granted, so all
+rights are reserved. GitHub's Terms of Service allow viewing and forking on
+GitHub only.
