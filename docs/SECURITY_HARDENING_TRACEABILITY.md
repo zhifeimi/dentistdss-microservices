@@ -301,11 +301,12 @@ identify → parallel false-positive filtering → confidence ≥8 threshold.
   regression tests added (valid anonymous key accepted with a scoped Redis
   key; malformed keys still rejected before Redis — the pattern doubles as the
   key-injection guard), 132 module tests green.
-- Two sub-threshold observations were deliberately excluded (data-model
-  global scope, not missing checks): staff-gated `/user/email/{email}/details`
-  without tenant scoping — patients are global in the data model; and
-  `GET /patient/{id}` without clinic scoping — the Patient entity has no
-  clinic field.
+- Two observations first excluded as data-model scope are now fixed:
+  `GET /patient/{id}` lets clinic staff read only patients with an
+  appointment at their JWT clinic (checked through appointment-service,
+  failing closed with 503), and `/user/email/{email}/details` returns only
+  users of the caller's clinic. Out-of-scope reads answer exactly like a
+  missing record (404). The system admin keeps global read access.
 - Gate-5 status: **no unresolved confirmed findings** — the single confirmed
   finding is closed as an explicitly accepted, documented limitation.
 
@@ -431,9 +432,8 @@ storage; the original upload bytes are discarded.
   characters and combining marks) and rejects known instruction-override,
   system-prompt exfiltration, jailbreak, chat-template-token, and
   `system:` role-prefix phrasings with 400 before rate limiting or any
-  provider call. It covers all five chatbot endpoints. This is a
-  heuristic: spacing, leetspeak, synonyms, other languages, and
-  cross-script homoglyphs are not caught.
+  provider call. It covers all five chatbot endpoints. It is a heuristic
+  filter, not a complete defence; the controls below carry the rest.
 - `ChatService` appends a fixed security guardrail to every system
   message. User text reaches the model only as a user message.
 - `PromptOrchestrationService` no longer substitutes `{{userPrompt}}` or
