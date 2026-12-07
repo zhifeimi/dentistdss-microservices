@@ -62,7 +62,8 @@ import static org.springframework.security.test.web.reactive.server.SecurityMock
         "jwt.audience=dentistdss-api",
         "springdoc.api-docs.enabled=false",
         "spring.cloud.config.enabled=false",
-        "eureka.client.enabled=false"
+        "eureka.client.enabled=false",
+        "MAIL_USERNAME=test-sender@example.test"
 })
 class NotificationControllerSecurityTest {
 
