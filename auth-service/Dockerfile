@@ -1,7 +1,10 @@
 # eclipse-temurin:25-jre-jammy (digest refreshed by dependabot)
 FROM eclipse-temurin:25-jre-jammy@sha256:659b528cca74a0edc5c25315ec5819f35bce40bbcec645c4c534987e4c6be7c1
 
+# Apply Ubuntu security updates on every build: the pinned base digest can
+# lag behind fixes (for example apt itself), which the release scan rejects.
 RUN apt-get update \
+    && apt-get upgrade --yes \
     && apt-get install --yes --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 app \
