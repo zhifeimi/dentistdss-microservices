@@ -65,10 +65,6 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
     @Query(nativeQuery = true, value = "SELECT 1 FROM pg_advisory_xact_lock(:dentistId)")
     Integer acquireDentistScheduleLock(@Param("dentistId") Long dentistId);
 
-    /** Takes the same schedule lock without waiting; false means another transaction holds it. */
-    @Query(nativeQuery = true, value = "SELECT pg_try_advisory_xact_lock(:dentistId)")
-    boolean tryAcquireDentistScheduleLock(@Param("dentistId") Long dentistId);
-
     @Query("SELECT a FROM Appointment a WHERE a.dentistId = :dentistId "
             + "AND a.appointmentDate = :date "
             + "AND a.status NOT IN :nonBlockingStatuses "

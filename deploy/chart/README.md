@@ -21,11 +21,11 @@ The `bootstrap` image tag is intentionally non-runnable. The release workflow
 creates the GitOps branches only after all commit-SHA images exist and replaces
 that tag before Argo CD can reconcile the application.
 
-Appointment-service rolls out in Argo CD sync wave 1, after clinic-service in
-wave 0 is healthy. Notification-service rolls out in wave 1 too, so SMTP health
-does not gate the appointment rollout. Deploy clinic-service first if syncing
-or upgrading selectively. If rolling back to a version without
-`/holidays/closures`, roll back its caller first.
+Availability creation works during upgrades and rollbacks to clinic versions
+that have `/holidays/closure` but not `/holidays/closures`. The new caller falls
+back to validated per-date responses only when the range route is unsupported,
+so clinic-service, appointment-service and notification-service do not need
+special Argo CD sync waves.
 
 ## Vault records
 

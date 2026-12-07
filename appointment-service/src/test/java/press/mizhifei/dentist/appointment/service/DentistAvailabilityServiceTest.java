@@ -1,11 +1,14 @@
 package press.mizhifei.dentist.appointment.service;
 
 import feign.FeignException;
+import feign.Request;
+import feign.Response;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.springframework.security.access.AccessDeniedException;
 import tools.jackson.databind.json.JsonMapper;
@@ -33,12 +36,14 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -77,9 +82,9 @@ class DentistAvailabilityServiceTest {
                 availabilityRepository,
                 appointmentRepository,
                 clinicServiceClient,
-                FIXED_CLOCK);
+                FIXED_CLOCK,
+                JsonMapper.builder().build());
 
-        when(appointmentRepository.tryAcquireDentistScheduleLock(any())).thenReturn(true);
         when(clinicServiceClient.getClosures(any(), any(), any()))
                 .thenReturn(ApiResponse.success(List.of()));
         when(availabilityRepository.findByDentistIdAndAvailableDate(any(), any()))
@@ -130,15 +135,15 @@ class DentistAvailabilityServiceTest {
         assertEquals(LocalDate.of(2026, 12, 8), slot.effectiveUntil());
 
         InOrder order = inOrder(clinicServiceClient, appointmentRepository, availabilityRepository);
+        order.verify(appointmentRepository).acquireDentistScheduleLock(7L);
         order.verify(clinicServiceClient).getClosures(3L, "2026-12-08", "2026-12-08");
-        order.verify(appointmentRepository).tryAcquireDentistScheduleLock(7L);
         order.verify(availabilityRepository).findByDentistIdAndAvailableDate(7L, LocalDate.of(2026, 12, 8));
         order.verify(availabilityRepository).saveAll(anyList());
         verify(clinicServiceClient, never()).getClosure(any(), any());
     }
 
     @Test
-    void createFetchesClosuresOnceBeforeLock() {
+    void createFetchesClosuresOnceAfterTakingLock() {
         DentistAvailabilityRequest request = new DentistAvailabilityRequest(
                 7L,
                 3L,
@@ -153,12 +158,77 @@ class DentistAvailabilityServiceTest {
 
         assertEquals(3, created.size());
         InOrder order = inOrder(clinicServiceClient, appointmentRepository, availabilityRepository);
+        order.verify(appointmentRepository).acquireDentistScheduleLock(7L);
         order.verify(clinicServiceClient).getClosures(3L, "2026-12-09", "2026-12-23");
-        order.verify(appointmentRepository).tryAcquireDentistScheduleLock(7L);
         order.verify(availabilityRepository).saveAll(anyList());
-        verify(appointmentRepository, never()).acquireDentistScheduleLock(any());
         verify(clinicServiceClient).getClosures(any(), any(), any());
         verify(clinicServiceClient, never()).getClosure(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {405, 500})
+    void createUsesDailyClosuresWhenClinicDoesNotSupportRange(int status) {
+        LocalDate open = LocalDate.of(2026, 12, 7);
+        LocalDate closed = LocalDate.of(2026, 12, 14);
+        LocalDate restricted = LocalDate.of(2026, 12, 21);
+        when(clinicServiceClient.getClosures(3L, "2026-12-07", "2026-12-21"))
+                .thenThrow(closureRangeFailure(status, status == 500
+                        ? "An error occurred: Request method 'GET' is not supported" : "Method Not Allowed"));
+        when(clinicServiceClient.getClosure(3L, "2026-12-07"))
+                .thenReturn(ApiResponse.success(new ClinicClosureResponse(open, false, null, null, null)));
+        when(clinicServiceClient.getClosure(3L, "2026-12-14"))
+                .thenReturn(ApiResponse.success(new ClinicClosureResponse(closed, true, null, null, "Holiday")));
+        when(clinicServiceClient.getClosure(3L, "2026-12-21"))
+                .thenReturn(ApiResponse.success(new ClinicClosureResponse(
+                        restricted, false, LocalTime.of(9, 0), LocalTime.of(12, 0), "Short day")));
+        var request = new DentistAvailabilityRequest(
+                7L, 3L, 1, LocalTime.of(13, 0), LocalTime.of(14, 0), true, open, restricted);
+
+        var dates = service.create(request, dentistActor(7L, 3L)).stream()
+                .map(DentistAvailabilityResponse::date).toList();
+
+        assertEquals(List.of(open), dates);
+    }
+
+    @Test
+    void rejectsLegacyClosureForTheWrongDate() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        when(clinicServiceClient.getClosures(3L, "2026-12-08", "2026-12-08"))
+                .thenThrow(closureRangeFailure(405, "Method Not Allowed"));
+        when(clinicServiceClient.getClosure(3L, "2026-12-08"))
+                .thenReturn(ApiResponse.success(new ClinicClosureResponse(date.plusDays(1), false, null, null, null)));
+        var request = new DentistAvailabilityRequest(
+                7L, 3L, null, LocalTime.of(9, 0), LocalTime.of(12, 0), false, date, null);
+
+        assertThrows(AppointmentDependencyUnavailableException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+        verify(clinicServiceClient).getClosure(3L, "2026-12-08");
+        verifyNoInteractions(availabilityRepository);
+    }
+
+    @Test
+    void serverErrorQuotingTheLegacyMessageDoesNotTriggerFallback() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        when(clinicServiceClient.getClosures(3L, "2026-12-08", "2026-12-08"))
+                .thenThrow(closureRangeFailure(500, "Cached upstream error: An error occurred: Request method 'GET' is not supported"));
+        when(clinicServiceClient.getClosure(3L, "2026-12-08"))
+                .thenReturn(ApiResponse.success(new ClinicClosureResponse(date, false, null, null, null)));
+        var request = new DentistAvailabilityRequest(
+                7L, 3L, null, LocalTime.of(9, 0), LocalTime.of(12, 0), false, date, null);
+
+        assertThrows(AppointmentDependencyUnavailableException.class,
+                () -> service.create(request, dentistActor(7L, 3L)));
+        verify(clinicServiceClient, never()).getClosure(any(), any());
+        verifyNoInteractions(availabilityRepository);
+    }
+
+    private static FeignException closureRangeFailure(int status, String message) {
+        Request request = Request.create(Request.HttpMethod.GET, "http://clinic.invalid/clinic/3/holidays/closures",
+                Map.of(), null, UTF_8, null);
+        return FeignException.errorStatus("getClosures", Response.builder().request(request).status(status)
+                .body("""
+                        {"success":false,"message":"%s","dataObject":null}
+                        """.formatted(message), UTF_8).build());
     }
 
     @Test
@@ -236,7 +306,7 @@ class DentistAvailabilityServiceTest {
 
     @ParameterizedTest(name = "rejects {0}")
     @MethodSource("malformedClosureRanges")
-    void malformedClosureRangeFailsBeforeTakingLock(String description, List<ClinicClosureResponse> rows) {
+    void malformedClosureRangeFailsWithoutFallbackOrWriting(String description, List<ClinicClosureResponse> rows) {
         when(clinicServiceClient.getClosures(3L, "2026-12-07", "2026-12-14"))
                 .thenReturn(ApiResponse.success(rows));
         DentistAvailabilityRequest request = new DentistAvailabilityRequest(
@@ -245,7 +315,8 @@ class DentistAvailabilityServiceTest {
 
         assertThrows(AppointmentDependencyUnavailableException.class,
                 () -> service.create(request, dentistActor(7L, 3L)));
-        verifyNoInteractions(appointmentRepository, availabilityRepository);
+        verify(clinicServiceClient, never()).getClosure(any(), any());
+        verifyNoInteractions(availabilityRepository);
     }
 
     private static Stream<Arguments> malformedClosureRanges() {
@@ -266,12 +337,11 @@ class DentistAvailabilityServiceTest {
     }
 
     @Test
-    void createRefreshesClosuresAfterWaitingForScheduleLock() {
+    void createRejectsClosureCommittedBeforeLockAcquisition() {
         LocalDate date = LocalDate.of(2026, 12, 8);
         DentistAvailabilityRequest request = new DentistAvailabilityRequest(
                 7L, 3L, null, LocalTime.of(9, 0), LocalTime.of(12, 0), false, date, null);
         var closureCommitted = new AtomicBoolean();
-        when(appointmentRepository.tryAcquireDentistScheduleLock(7L)).thenReturn(false);
         when(appointmentRepository.acquireDentistScheduleLock(7L)).thenAnswer(call -> {
             closureCommitted.set(true);
             return 1;
@@ -284,11 +354,6 @@ class DentistAvailabilityServiceTest {
         var error = assertThrows(InvalidAppointmentRequestException.class,
                 () -> service.create(request, dentistActor(7L, 3L)));
         assertTrue(error.getMessage().contains("The clinic is closed"));
-        InOrder order = inOrder(clinicServiceClient, appointmentRepository);
-        order.verify(clinicServiceClient).getClosures(3L, date.toString(), date.toString());
-        order.verify(appointmentRepository).tryAcquireDentistScheduleLock(7L);
-        order.verify(appointmentRepository).acquireDentistScheduleLock(7L);
-        order.verify(clinicServiceClient).getClosures(3L, date.toString(), date.toString());
         verifyNoInteractions(availabilityRepository);
     }
 
@@ -900,14 +965,15 @@ class DentistAvailabilityServiceTest {
             DentistAvailabilityRequest request,
             String expectedFrom,
             String expectedTo) {
-        doThrow(mock(FeignException.class))
+        doThrow(closureRangeFailure(500, "Clinic database unavailable"))
                 .when(clinicServiceClient).getClosures(3L, expectedFrom, expectedTo);
 
         assertThrows(
                 AppointmentDependencyUnavailableException.class,
                 () -> service.create(request, dentistActor(7L, 3L)));
 
-        verifyNoInteractions(appointmentRepository, availabilityRepository);
+        verify(clinicServiceClient, never()).getClosure(any(), any());
+        verifyNoInteractions(availabilityRepository);
     }
 
     @Test
@@ -933,7 +999,8 @@ class DentistAvailabilityServiceTest {
                 AppointmentDependencyUnavailableException.class,
                 () -> service.create(request, dentistActor(7L, 3L)));
 
-        verifyNoInteractions(appointmentRepository, availabilityRepository);
+        verify(clinicServiceClient, never()).getClosure(any(), any());
+        verifyNoInteractions(availabilityRepository);
     }
 
     @Test

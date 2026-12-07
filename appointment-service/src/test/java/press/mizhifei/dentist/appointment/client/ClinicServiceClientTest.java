@@ -51,8 +51,13 @@ class ClinicServiceClientTest {
     }
 
     @Test
-    void getClosuresSendsAuthenticatedDateRangeAndDecodesSpecialHours() {
-        var received = startStub(responseWithClosure("\"closed\":false,"));
+    void getClosuresSendsAuthenticatedDateRangeAndDecodesBothClosureTypes() {
+        var received = startStub("""
+                {"success":true,"message":"Success","dataObject":[
+                  {"date":"2026-12-07","closed":true,"reason":"Holiday"},
+                  {"date":"2026-12-14","closed":false,"openTime":"09:30","closeTime":"13:00","reason":"Short day"}
+                ]}
+                """);
         clientContext().run(context -> {
             var response = context.getBean(ClinicServiceClient.class)
                     .getClosures(3L, "2026-12-07", "2026-12-14");
@@ -64,8 +69,10 @@ class ClinicServiceClientTest {
                 assertThat(request.authorization()).isEqualTo(BEARER);
             });
             assertThat(response.isSuccess()).isTrue();
-            assertThat(response.getDataObject()).containsExactly(new ClinicClosureResponse(
-                    LocalDate.of(2026, 12, 14), false, LocalTime.of(9, 30), LocalTime.of(13, 0), "Short day"));
+            assertThat(response.getDataObject()).containsExactly(
+                    new ClinicClosureResponse(LocalDate.of(2026, 12, 7), true, null, null, "Holiday"),
+                    new ClinicClosureResponse(LocalDate.of(2026, 12, 14), false,
+                            LocalTime.of(9, 30), LocalTime.of(13, 0), "Short day"));
         });
     }
 

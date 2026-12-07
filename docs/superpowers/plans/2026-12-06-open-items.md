@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Configured-only mail sender, one-call clinic closure lookup before the schedule lock, the missing availability tests, and a mocked Schedule e2e spec.
+**Goal:** Configured-only mail sender, a batched clinic closure lookup under the schedule lock, the missing availability tests, and a mocked Schedule e2e spec.
 
-**Architecture:** notification-service validates `spring.mail.username` at startup and uses it for every send. clinic-service adds a range variant of its existing closure endpoint, reusing `ClinicClosureResponse.of`. appointment-service fetches a range before attempting the dentist lock and refreshes it after a contended acquisition. The PWA gets one Playwright spec that mocks the availability API.
+**Architecture:** notification-service validates `spring.mail.username` at startup and uses it for every send. clinic-service adds a range variant of its existing closure endpoint, reusing `ClinicClosureResponse.of`. appointment-service fetches the range after acquiring the dentist lock and falls back to the date endpoint only when an older clinic pod does not serve the range route. The PWA gets one Playwright spec that mocks the availability API.
 
 **Tech Stack:** Java 25 / Spring Boot 4.1 (WebFlux in notification-service, MVC elsewhere), OpenFeign, JUnit 5 + Mockito; React 19 + Playwright under Deno.
 
@@ -20,7 +20,7 @@
 
 ## Review Focus
 
-1. A request range containing no holidays returns `[]` and appointment-service treats every date as open, tested in Task 2 and Task 3.
+1. A request range containing no holidays returns `[]`, so appointment-service applies no holiday override. Tested in Task 2 and Task 3.
 2. A special-hours (not closed) holiday inside a weekly range: a slot outside the hours is skipped, a slot inside is created, tested in Task 3.
 3. Range result for a recurring holiday (annual) matches `/closure` for the same date, tested in Task 2.
 4. notification-service test contexts still start (they need a test sender), and a blank sender fails startup, tested in Task 1.
@@ -37,7 +37,7 @@
 - Test: `.../service/EmailServiceTest.java` (update), `.../config/EmailPropertiesValidationTest.java` (new, `ApplicationContextRunner`)
 
 **Interfaces:**
-- Produces: `@ConfigurationProperties("spring.mail") record EmailProperties(String username)`, which validates the SMTP login using the mail address parser. `EmailService` constructor-injects it and every `setFrom` uses `emailProperties.username()`.
+- Produces: `@Validated @ConfigurationProperties("spring.mail") record EmailProperties(@Email String username)`, with additional validation using the mail address parser and ASCII checks. `EmailService` constructor-injects it and every `setFrom` uses `emailProperties.username()`.
 
 - [ ] **Step 1: Write failing tests**
   - `EmailServiceTest`: `everySendPathUsesConfiguredSender` — call `sendEmail(to, s, b, false)`, `sendEmail(to, s, b, true)`, `sendVerificationCode`, `sendProcessingReminderEmail`, `sendSystemAdminApprovalEmail`, `sendNotificationEmail`; capture `SimpleMailMessage`/`MimeMessage` and assert From is `sender@clinic.test` each time.
@@ -63,7 +63,7 @@
 - [ ] **Step 4: Run** `./mvnw -pl clinic-service -am test` — PASS.
 - [ ] **Step 5: Commit** `feat(clinic): return clinic closures for a date range`
 
-### Task 3: One closure call before the lock (appointment-service)
+### Task 3: One batched closure lookup under the lock (appointment-service)
 
 **Files:**
 - Modify: `appointment-service/src/main/java/press/mizhifei/dentist/appointment/client/ClinicServiceClient.java`
@@ -73,13 +73,13 @@
 **Interfaces:**
 - Consumes: Task 2 endpoint.
 - Produces: `@GetMapping("/{clinicId}/holidays/closures") ApiResponse<List<ClinicClosureResponse>> getClosures(@PathVariable("clinicId") Long clinicId, @RequestParam("from") String from, @RequestParam("to") String to);`
-- `create`: after validation and membership, fetch `getClosures(clinicId, first target date, last target date)` via `ClinicServiceCalls.require(...)`. Validate and index by `date()`, then call `tryAcquireDentistScheduleLock`. If contended, acquire the blocking lock and fetch a fresh range. Omitted dates have no holiday override. `getClosure` is still used by booking only.
+- `create`: after validation and membership, acquire the schedule lock and fetch `getClosures(clinicId, first target date, last target date)` once. Reject malformed rows; omitted dates have no holiday override. On an unsupported range route, read and validate each scheduled date via `getClosure` rather than failing a mixed-version rollout.
 
-- [ ] **Step 1: Update/write tests:** Confirm one range lookup before locking without contention, a refresh after waiting, valid empty responses, special hours, and 503 without writing on malformed responses or outages. Exercise the Feign path, query parameters, bearer relay, and decoder against a loopback HTTP server.
+- [ ] **Step 1: Update/write tests:** Confirm a single range read after locking, fail-closed behavior for malformed data and outages, and per-date fallback only on an unsupported range route. Exercise the authenticated Feign contract and decode full closures and special hours over HTTP.
 - [ ] **Step 2: Run** `./mvnw -pl appointment-service -am -Dtest=DentistAvailabilityServiceTest -Dsurefire.failIfNoSpecifiedTests=false test` — FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `./mvnw -pl appointment-service -am test` — PASS.
-- [ ] **Step 5: Commit** `perf(appointment): fetch clinic closures once before taking the schedule lock`
+- [ ] **Step 5: Commit** `fix(appointment): validate closures under the schedule lock`
 
 ### Task 4: Missing availability tests (appointment-service, tests only)
 

@@ -13,7 +13,7 @@ Close the four items left open after restoring dentist availability. Mail must n
 | Item | Decision | Alternatives rejected |
 |---|---|---|
 | Sender address | Always the effective SMTP login `spring.mail.username` (`MAIL_USERNAME` by default); no literal fallback; startup fails if blank/invalid | Separate `MAIL_FROM` + display name: unnecessary, since the login account is the sender |
-| Schedule lock | (b) New clinic-service range endpoint, called once **before** taking the lock; refresh if the lock was contended | (a) Per-date calls moved before the lock: still ~53 calls a year |
+| Schedule lock | One batched lookup **after** acquiring the lock (revised after review); per-date fallback only for legacy clinic builds | Pre-lock snapshot: can be stale before the lock is acquired; repeated per-date calls on current builds: too slow |
 | Missing tests | Add them; no design choice | — |
 | Schedule e2e | (a) Mocked Playwright spec, run locally; CI unchanged | (b) Playwright in CI: separate follow-up after the existing suite has been run once. (c) Manual only |
 
@@ -22,7 +22,7 @@ Close the four items left open after restoring dentist availability. Mail must n
 ### 1. Sender address (notification-service)
 - `EmailService` uses `spring.mail.username` for every From address, so it cannot drift from the SMTP login. In the shipped profiles this comes from `${MAIL_USERNAME}`.
 - Remove `dentistdss@gmail.com` and `noreply@dentistdss.com` and any other literal sender.
-- Validate that the login is one bare ASCII mailbox at startup using the mail address parser. The shipped SMTP configuration does not enable SMTPUTF8. A blank or invalid value stops the service with an error naming `spring.mail.username` / `MAIL_USERNAME`.
+- Validate the SMTP login with both `@Email` and the mail address parser. Require one bare ASCII mailbox because the shipped config does not enable SMTPUTF8. A blank or invalid value stops the service with an error naming `spring.mail.username` / `MAIL_USERNAME`.
 - Tests: each sending path uses the configured address. Startup rejects a malformed login, and a separate From override has no effect.
 
 ### 2. Closure range (clinic-service + appointment-service)
@@ -31,12 +31,12 @@ Close the four items left open after restoring dentist availability. Mail must n
   - Per-date results come from the existing `ClinicClosureResponse.of(holidays, date)` over one `findByClinicIdOrderByHolidayDateAsc` load, so the range result always equals what `/closure` gives for each date.
   - Missing or malformed dates, `to < from`, or a span over 366 inclusive days → 400.
 - appointment-service `DentistAvailabilityService.create`:
-  - Fetch the range before trying the dentist schedule lock. If the lock is contended, fetch the range again after waiting so a holiday edit during the wait is not missed.
+  - After acquiring the dentist schedule lock, fetch closures for the entire range in one call, before checking overlaps and writing slots.
   - A date omitted from a valid response has no holiday override. Reject malformed or duplicate entries as dependency failures, not normal hours.
-  - An unusable response or dependency outage returns 503; a clinic 404 is reported as an invalid clinic.
+  - Fall back to authenticated, validated per-date `/closure` reads only if the range route returns method-not-allowed, including the older clinic's 500 wrapper. Other dependency failures return 503; a clinic 404 is reported as an invalid clinic.
   - A single date on a closure is refused, weekly requests skip closures, and overlaps are checked under the lock.
-- Booking's per-date `/closure` use stays as it is.
-- On an Argo CD sync, appointment-service rolls out in wave 1, after the clinic-service Deployment in wave 0 is healthy. Notification-service is also in wave 1, so its SMTP health does not gate appointment-service. Preserve clinic-before-appointment ordering when upgrading selectively.
+- Booking still uses its existing per-date `/closure` check.
+- There is no rollout order requirement between these services for versions that support `/closure`. Both upgrade and rollback may temporarily run a range-capable caller against a clinic pod that serves only `/closure`.
 
 ### 3. Missing tests (appointment-service)
 - System admin create/block/delete happy paths.

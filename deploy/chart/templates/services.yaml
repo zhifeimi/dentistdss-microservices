@@ -37,11 +37,6 @@ metadata:
   name: {{ $name }}
   labels:
     {{- include "dentistdss.labels" $ | nindent 4 }}
-  {{- if or (eq $name "appointment-service") (eq $name "notification-service") }}
-  annotations:
-    # Wait for the clinic rollout, without gating appointments on SMTP health.
-    argocd.argoproj.io/sync-wave: "1"
-  {{- end }}
 spec:
   replicas: {{ $service.replicas }}
   revisionHistoryLimit: 3

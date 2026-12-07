@@ -15,6 +15,7 @@ class EmailPropertiesValidationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "   ", "not-an-address", "alerts@mx_local.test", "büro@example.test",
+            "alerts@-clinic.example", "alerts@clinic-.example",
             "Sender <sender@clinic.test>", "sender@clinic.test,other@clinic.test"})
     void invalidSmtpUsernameFailsStartup(String username) {
         runner.withPropertyValues("spring.mail.username=" + username)
