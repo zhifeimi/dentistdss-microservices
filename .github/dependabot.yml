@@ -1,16 +1,30 @@
 version: 2
+# Minor and patch bumps are batched into one PR per ecosystem; major bumps
+# still arrive as individual PRs. A dependency joins the first group it matches.
 updates:
   - package-ecosystem: maven
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      maven-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      # init and analyze must run the same version, so they always move together
+      # (no update-types filter: SHA-pinned bumps carry no semver level).
+      codeql:
+        patterns: ["github/codeql-action*"]
+      actions-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
 
   # Discovers the digest-pinned Dockerfiles in every service subdirectory
   # (FROM tag retained so digest updates are proposed, not tag rewrites).
@@ -19,3 +33,7 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      docker-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
