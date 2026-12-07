@@ -14,12 +14,12 @@ metadata:
     {{- include "dentistdss.labels" $ | nindent 4 }}
   {{- if eq $name "api-gateway" }}
   annotations:
-    metallb.universe.tf/address-pool: {{ $.Values.gateway.addressPool | quote }}
+    metallb.universe.tf/address-pool: {{ required "gateway.addressPool is required (private Argo CD value)" $.Values.gateway.addressPool | quote }}
   {{- end }}
 spec:
   {{- if eq $name "api-gateway" }}
   type: LoadBalancer
-  loadBalancerIP: {{ $.Values.gateway.loadBalancerIP | quote }}
+  loadBalancerIP: {{ required "gateway.loadBalancerIP is required (private Argo CD value)" $.Values.gateway.loadBalancerIP | quote }}
   {{- else }}
   type: ClusterIP
   {{- end }}
