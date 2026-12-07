@@ -8,10 +8,16 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import feign.FeignException;
+import feign.Request;
+import feign.Response;
 import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -34,10 +40,13 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import press.mizhifei.dentist.security.RedisAccessTokenJwtDecoder;
 import press.mizhifei.dentist.security.ServletBearerTokenFailureHandler;
 import press.mizhifei.dentist.security.ServletJwtResourceServerCustomizer;
+import press.mizhifei.dentist.userprofile.client.AppointmentServiceClient;
 import press.mizhifei.dentist.userprofile.config.UserProfileSecurityConfig;
 import press.mizhifei.dentist.userprofile.dto.ApiResponse;
 import press.mizhifei.dentist.userprofile.dto.UserResponse;
 import press.mizhifei.dentist.userprofile.model.Patient;
+import press.mizhifei.dentist.userprofile.model.Role;
+import press.mizhifei.dentist.userprofile.model.User;
 import press.mizhifei.dentist.userprofile.repository.PatientRepository;
 import press.mizhifei.dentist.userprofile.service.DentistService;
 import press.mizhifei.dentist.userprofile.service.PatientService;
@@ -48,9 +57,13 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -96,6 +109,9 @@ class UserProfileSecurityTest {
     @Autowired
     private DentistService dentistService;
 
+    @Autowired
+    private AppointmentServiceClient appointmentServiceClient;
+
     private MockMvc mockMvc;
 
     @DynamicPropertySource
@@ -113,7 +129,7 @@ class UserProfileSecurityTest {
 
     @BeforeEach
     void setUp() {
-        reset(userService, patientRepository, dentistService);
+        reset(userService, patientRepository, dentistService, appointmentServiceClient);
         mockMvc = MockMvcBuilders.webAppContextSetup(applicationContext)
                 .apply(springSecurity())
                 .build();
@@ -204,6 +220,40 @@ class UserProfileSecurityTest {
     }
 
     @Test
+    void clinicStaffLookupDetailsByEmailOnlyWithinTheirClinic() throws Exception {
+        when(userService.getUserByEmail("own@example.test")).thenReturn(Optional.of(user(43L, 7L)));
+        when(userService.getUserByEmail("other@example.test")).thenReturn(Optional.of(user(44L, 8L)));
+        when(userService.getUserByEmail("patient@example.test")).thenReturn(Optional.of(user(45L, null)));
+        when(userService.getUserByEmail("missing@example.test")).thenReturn(Optional.empty());
+
+        mockMvc.perform(get("/user/email/{email}/details", "own@example.test").with(receptionistJwt(7L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(43));
+        String missing = mockMvc.perform(get("/user/email/{email}/details", "missing@example.test")
+                        .with(clinicAdminJwt(7L)))
+                .andExpect(status().isNotFound())
+                .andReturn().getResponse().getContentAsString();
+        String otherClinic = mockMvc.perform(get("/user/email/{email}/details", "other@example.test")
+                        .with(clinicAdminJwt(7L)))
+                .andExpect(status().isNotFound())
+                .andReturn().getResponse().getContentAsString();
+        assertEquals(missing, otherClinic);
+        // a caller without a clinic never matches a user without one
+        mockMvc.perform(get("/user/email/{email}/details", "patient@example.test")
+                        .with(clinicAdminJwt(null)))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void systemAdminLooksUpDetailsByEmailInAnyClinic() throws Exception {
+        when(userService.getUserByEmail("other@example.test")).thenReturn(Optional.of(user(44L, 8L)));
+
+        mockMvc.perform(get("/user/email/{email}/details", "other@example.test").with(systemAdminJwt()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(44));
+    }
+
+    @Test
     void patientCannotRegisterPatients() throws Exception {
         mockMvc.perform(post("/patient/add")
                         .with(patientJwt(42L))
@@ -237,7 +287,8 @@ class UserProfileSecurityTest {
     }
 
     @Test
-    void dentistReadsPatientRecords() throws Exception {
+    void dentistReadsPatientWithAnAppointmentAtTheirClinic() throws Exception {
+        when(appointmentServiceClient.clinicHasPatient(7L, 9L)).thenReturn(ApiResponse.success(true));
         when(patientRepository.findById(9L))
                 .thenReturn(Optional.of(Patient.builder().id(9L).build()));
 
@@ -248,17 +299,78 @@ class UserProfileSecurityTest {
     }
 
     @Test
-    void missingPatientRecordReturnsNotFound() throws Exception {
-        when(patientRepository.findById(9L)).thenReturn(Optional.empty());
+    void staffCannotReadAnotherClinicsPatientAndCannotTellItExists() throws Exception {
+        when(appointmentServiceClient.clinicHasPatient(7L, 9L)).thenReturn(ApiResponse.success(false));
+        when(appointmentServiceClient.clinicHasPatient(7L, 10L)).thenReturn(ApiResponse.success(true));
+        when(patientRepository.findById(10L)).thenReturn(Optional.empty());
 
-        mockMvc.perform(get("/patient/{id}", 9L).with(receptionistJwt(7L)))
+        String otherClinic = mockMvc.perform(get("/patient/{id}", 9L).with(receptionistJwt(7L)))
+                .andExpect(status().isNotFound())
+                .andReturn().getResponse().getContentAsString();
+        String missing = mockMvc.perform(get("/patient/{id}", 10L).with(receptionistJwt(7L)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false))
+                .andReturn().getResponse().getContentAsString();
+
+        assertEquals(missing, otherClinic);
+        verify(patientRepository, never()).findById(9L);
+    }
+
+    @Test
+    void systemAdminReadsAnyPatientWithoutAMembershipCheck() throws Exception {
+        when(patientRepository.findById(9L))
+                .thenReturn(Optional.of(Patient.builder().id(9L).build()));
+
+        mockMvc.perform(get("/patient/{id}", 9L).with(systemAdminJwt()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dataObject.id").value(9));
+
+        verifyNoInteractions(appointmentServiceClient);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"not-a-number", "0"})
+    void staffWithoutAValidClinicGetPatientNotFound(String clinicId) throws Exception {
+        mockMvc.perform(get("/patient/{id}", 9L).with(jwt()
+                        .jwt(token -> token.subject("55").claims(claims -> {
+                            claims.put("roles", List.of("CLINIC_ADMIN"));
+                            if (clinicId != null) {
+                                claims.put("clinicId", clinicId);
+                            }
+                        }))
+                        .authorities(new SimpleGrantedAuthority("ROLE_CLINIC_ADMIN"))))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.success").value(false));
+
+        verifyNoInteractions(appointmentServiceClient, patientRepository);
+    }
+
+    /**
+     * 503 rather than 404: clinic-service skips patients that 404 but fails
+     * its clinic patient list on any other status, so an appointment-service
+     * outage surfaces as an error instead of silently dropping patients.
+     */
+    @Test
+    void membershipLookupFailureFailsClosedWith503NotThePatient() throws Exception {
+        when(appointmentServiceClient.clinicHasPatient(7L, 9L)).thenThrow(feignFailure(503));
+        when(appointmentServiceClient.clinicHasPatient(7L, 10L)).thenReturn(ApiResponse.error("failed"));
+        when(appointmentServiceClient.clinicHasPatient(7L, 11L)).thenReturn(ApiResponse.success(null));
+
+        for (long id : new long[] {9L, 10L, 11L}) {
+            mockMvc.perform(get("/patient/{id}", id).with(receptionistJwt(7L)))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.success").value(false))
+                    .andExpect(jsonPath("$.dataObject").doesNotExist());
+        }
+
+        verifyNoInteractions(patientRepository);
     }
 
     @Test
     void patientLookupDoesNotTreatDatabaseFailureAsMissing() {
         var unavailable = new DataAccessResourceFailureException("Database unavailable");
+        when(appointmentServiceClient.clinicHasPatient(7L, 9L)).thenReturn(ApiResponse.success(true));
         when(patientRepository.findById(9L)).thenThrow(unavailable);
 
         var failure = assertThrows(ServletException.class,
@@ -522,6 +634,25 @@ class UserProfileSecurityTest {
         }
     }
 
+    private static User user(Long id, Long clinicId) {
+        return User.builder()
+                .id(id)
+                .email("user" + id + "@example.test")
+                .firstName("First")
+                .lastName("Last")
+                .clinicId(clinicId)
+                .roles(Set.of(Role.RECEPTIONIST))
+                .build();
+    }
+
+    private static FeignException feignFailure(int status) {
+        Request request = Request.create(Request.HttpMethod.GET,
+                "http://appointment.invalid/appointment/clinic/7/patients/9/exists",
+                Map.of(), null, UTF_8, null);
+        return FeignException.errorStatus("clinicHasPatient",
+                Response.builder().request(request).status(status).body(new byte[0]).build());
+    }
+
     private RequestPostProcessor patientJwt(Long userId) {
         return jwt()
                 .jwt(token -> token
@@ -552,8 +683,12 @@ class UserProfileSecurityTest {
         return jwt()
                 .jwt(token -> token
                         .subject("55")
-                        .claim("roles", List.of("CLINIC_ADMIN"))
-                        .claim("clinicId", clinicId))
+                        .claims(claims -> {
+                            claims.put("roles", List.of("CLINIC_ADMIN"));
+                            if (clinicId != null) {
+                                claims.put("clinicId", clinicId);
+                            }
+                        }))
                 .authorities(new SimpleGrantedAuthority("ROLE_CLINIC_ADMIN"));
     }
 
@@ -597,8 +732,14 @@ class UserProfileSecurityTest {
         }
 
         @Bean
-        PatientController patientController(PatientService patientService) {
-            return new PatientController(patientService);
+        AppointmentServiceClient appointmentServiceClient() {
+            return mock(AppointmentServiceClient.class);
+        }
+
+        @Bean
+        PatientController patientController(PatientService patientService,
+                AppointmentServiceClient appointmentServiceClient) {
+            return new PatientController(patientService, appointmentServiceClient);
         }
 
         @Bean

@@ -40,6 +40,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(SpringExtension.class)
@@ -166,6 +167,36 @@ class AppointmentControllerSecurityTest {
                 argThat(actor -> actor.userId() == 90L
                         && actor.roles().equals(java.util.Set.of("RECEPTIONIST"))
                         && Long.valueOf(7L).equals(actor.clinicId())));
+    }
+
+    @Test
+    void patientCannotCheckClinicPatientMembership() throws Exception {
+        mockMvc.perform(get("/appointment/clinic/{clinicId}/patients/{patientId}/exists", 7L, 42L)
+                        .with(patientJwt()))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void dentistChecksClinicPatientMembershipWithJwtClinic() throws Exception {
+        when(appointmentService.clinicHasPatient(
+                eq(7L),
+                eq(42L),
+                argThat(actor -> actor.userId() == 84L
+                        && actor.roles().equals(java.util.Set.of("DENTIST"))
+                        && Long.valueOf(7L).equals(actor.clinicId()))))
+                .thenReturn(true);
+
+        mockMvc.perform(get("/appointment/clinic/{clinicId}/patients/{patientId}/exists", 7L, 42L)
+                        .with(jwt()
+                                .jwt(token -> token
+                                        .subject("84")
+                                        .claim("roles", List.of("DENTIST"))
+                                        .claim("clinicId", 7L))
+                                .authorities(new SimpleGrantedAuthority("ROLE_DENTIST"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dataObject").value(true));
     }
 
     private org.springframework.test.web.servlet.request.RequestPostProcessor patientJwt() {
