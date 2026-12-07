@@ -85,6 +85,15 @@ class JpaMappingDbTest {
                 .extracting(Appointment::getId).containsExactly(saved.getId());
     }
 
+    @Test
+    void clinicPatientMembershipCountsAnyAppointmentStatus() {
+        appointments.saveAndFlush(appointment(LocalTime.of(12, 0), AppointmentStatus.CANCELLED));
+
+        assertThat(appointments.existsByClinicIdAndPatientId(3L, 1L)).isTrue();
+        assertThat(appointments.existsByClinicIdAndPatientId(987_654L, 1L)).isFalse();
+        assertThat(appointments.existsByClinicIdAndPatientId(3L, 987_654L)).isFalse();
+    }
+
     private static Appointment appointment(LocalTime start, AppointmentStatus status) {
         return Appointment.builder()
                 .patientId(1L).dentistId(DENTIST_ID).clinicId(3L)

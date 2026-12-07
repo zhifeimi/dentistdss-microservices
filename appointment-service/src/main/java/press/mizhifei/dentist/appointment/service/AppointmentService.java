@@ -535,6 +535,18 @@ public class AppointmentService {
         return appointmentRepository.findDistinctPatientIdsByClinicId(clinicId);
     }
 
+    /** Whether the patient has any appointment, in any status, at the clinic. */
+    @Transactional(readOnly = true)
+    public boolean clinicHasPatient(
+            Long clinicId,
+            Long patientId,
+            AppointmentActor actor) {
+        if (!actor.isSystemAdmin()) {
+            requireClinicScope(clinicId, actor);
+        }
+        return appointmentRepository.existsByClinicIdAndPatientId(clinicId, patientId);
+    }
+
     private long resolveCreatePatient(
             AppointmentRequest request,
             AppointmentActor actor) {
