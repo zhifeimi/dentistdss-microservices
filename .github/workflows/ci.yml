@@ -88,6 +88,19 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
+      - name: Reject agent plans and private network addresses
+        run: |
+          # Coding-agent plans/specs (superpowers, Codex, ...) and homelab LAN
+          # addresses must never land in this public repository.
+          if git ls-files | grep -E '(^|/)(docs/superpowers|\.superpowers|docs/plans|\.codex|\.agent)/|(^|/)[^/]*(PLANS?|[._-][Pp]lans?)\.md$'; then
+            echo "::error::agent plan files are tracked; keep plans outside the repository" >&2
+            exit 1
+          fi
+          if git grep -n -I -P '(?<![\d.])(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?![\d./])' -- deploy docs '*.md'; then
+            echo "::error::private network addresses found; supply them through the private Argo CD values" >&2
+            exit 1
+          fi
+
       - name: Validate Compose model
         run: |
           docker compose --env-file deploy/.env.example --file deploy/compose.yml config --quiet
@@ -100,22 +113,26 @@ jobs:
 
       - name: Validate RKE2 Helm chart
         run: |
-          helm lint deploy/chart --values deploy/chart/values-dev.yaml
+          helm lint deploy/chart --values deploy/chart/values-dev.yaml --values deploy/chart/ci/private-placeholders.yaml
           helm template dentistdss deploy/chart \
             --namespace dev-dentistdss \
-            --values deploy/chart/values-dev.yaml \
+            --values deploy/chart/values-dev.yaml --values deploy/chart/ci/private-placeholders.yaml \
             >/tmp/dentistdss-dev.yaml
-          helm lint deploy/chart --values deploy/chart/values-prod.yaml
+          helm lint deploy/chart --values deploy/chart/values-prod.yaml --values deploy/chart/ci/private-placeholders.yaml
           helm template dentistdss deploy/chart \
             --namespace prod-dentistdss \
-            --values deploy/chart/values-prod.yaml \
+            --values deploy/chart/values-prod.yaml --values deploy/chart/ci/private-placeholders.yaml \
             >/tmp/dentistdss-prod.yaml
           helm template dentistdss deploy/chart \
             --namespace prod-dentistdss \
-            --values deploy/chart/values-prod.yaml \
+            --values deploy/chart/values-prod.yaml --values deploy/chart/ci/private-placeholders.yaml \
             --set 'genaiProviderEgress.cidrs[0]=203.0.113.9/32' \
             --set genaiProviderEgress.port=443 \
             >/tmp/dentistdss-prod-genai-egress.yaml
+          if helm template dentistdss deploy/chart --values deploy/chart/values-prod.yaml >/dev/null 2>&1; then
+            echo "chart must refuse to render without the private gateway and Vault values" >&2
+            exit 1
+          fi
           test "$(grep -c '^kind: Deployment$' /tmp/dentistdss-dev.yaml)" -eq 12
           test "$(grep -c '^kind: Deployment$' /tmp/dentistdss-prod.yaml)" -eq 13
           if grep -q '^  name: allow-genai-provider-egress$' /tmp/dentistdss-prod.yaml; then
