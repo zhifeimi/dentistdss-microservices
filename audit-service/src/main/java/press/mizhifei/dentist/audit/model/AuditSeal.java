@@ -22,7 +22,7 @@ import java.time.LocalDateTime;
  * the seal collection leave a self-consistent state that verification
  * cannot distinguish from a never-tampered chain; closing that gap would
  * require a monotonic high-water mark in a trust domain outside the audit
- * store (see the AUDIT-01 notes in {@code SECURITY_HARDENING_TRACEABILITY.md}).
+ * store.
  * The unique {@code sequence} index is the double-sealing backstop (relies
  * on Mongo auto-index creation, which is on by default).
  */
