@@ -366,8 +366,7 @@ class GenAIControllerSecurityTest {
                 .build();
 
         StepVerifier.create(genAIController.help("help", request, null))
-                .expectNextMatches(message -> message.contains("maximal inquiries"))
-                .expectNext(DONE)
+                .expectNext(chunk("You have reached the maximal inquiries. For a better user experience for every one of our users, we kindly suggest you ask more questions 3 minutes later."), DONE)
                 .verifyComplete();
 
         verify(tokenRateLimiter, never()).tryAcquireStream(anyString());
@@ -392,8 +391,7 @@ class GenAIControllerSecurityTest {
                 .build();
 
         StepVerifier.create(genAIController.help("help", request, null))
-                .expectNextMatches(message -> message.contains("maximum number of active"))
-                .expectNext(DONE)
+                .expectNext(chunk("You already have the maximum number of active AI responses. Please wait for one to finish before trying again."), DONE)
                 .verifyComplete();
 
         verify(conversationPersistenceService, never()).openConversation(
