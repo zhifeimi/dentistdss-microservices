@@ -1,6 +1,22 @@
 global:
-  imageTag: bootstrap
-
+  imageTag: sha-2247a13cf3a68a3269522b085a6b76b71b9e42c4
+  imageDigests:
+    config-server: sha256:251e2eabe5bb5ff5fb3c3072f57c41aaa6235cd1bd28a5c9652853f21e56c4ce
+    discovery-server: sha256:e5ee40b2692180de3c01a8ab8d12fb94040503a1f53553cdf22fe69d4e5e8d9f
+    api-gateway: sha256:73ca92050bb918e6d0c787c6a536b57196c5a0cfe9bb244b411b19f1eb36504c
+    auth-service: sha256:e8054f255c0a6441dd32551ad3ee45aac00d9dd89bb4570c9eb6e6fea1da5a9b
+    clinic-service: sha256:a352b52f93c3894047140661160515e00d251b8e678b1c76b225a9ca59e06d59
+    appointment-service: sha256:1f8be71629f930f59da201fde78e91947f730242c29d5df506c6328078a94a6e
+    clinical-records-service: sha256:d018d505555a9071e6f182bfee14657e93036dc66e1a68415a73477746c23896
+    admin-server: sha256:ef78bc94f7ca28e82bdd4971ec5dd409d971fe4573a82e764d5bbb67afeb34aa
+    notification-service: sha256:49938ba76b5453b2378cd0294938db4014f71b02295610262283b4509bd7a615
+    genai-service: sha256:7ae8a206fefad25deb7ae72ce695fbf3d6a1fbeb25728b08893bc017feaed2ee
+    user-profile-service: sha256:5f9297f33c19b5e1521b8775800a3ee1feaee98bfa1692cc2f02cfe771fb0761
+    system-service: sha256:631da8a42dc6d32d21ea4b6924f155cead85f740caa128c4125a16fa0e0085a8
+    audit-service: sha256:a3ca0cd3fef73e9e925cc75a0066b2d164e0acb1d933d337634b3324a21176cb
+    postgres: sha256:9d14a518c914c27db83bc6ae84c3e9e1861dbb067ab09914eda98d9235137aa0
+    mongo: sha256:7e29d0c141886138e37d8ef183c2a14f5890c16c5b4b29a0b998139d714838f9
+    redis: sha256:86f8e62ada7a8f14e49e79adee4ee00e25393a91233e545c31e717549ef2a8a0
 # gateway.loadBalancerIP, gateway.addressPool and externalSecrets.vaultServer
 # are private per-environment values supplied by the Argo CD Application;
 # the chart refuses to render without them.
@@ -13,12 +29,10 @@ externalSecrets:
   kubernetesAuth:
     mountPath: kubernetes-prod
     role: external-secrets-dentistdss-prod
-
 # Match the dev heap/exit policy so prod containers honor their memory limits
 # and fail fast on OOM instead of limping in a degraded state.
 commonEnv:
   JAVA_TOOL_OPTIONS: -Xms64m -XX:MaxRAMPercentage=50.0 -XX:+ExitOnOutOfMemoryError
-
 services:
   genai-service:
     enabled: true
